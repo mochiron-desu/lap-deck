@@ -85,6 +85,7 @@ class _HostRackCard extends StatelessWidget {
       HostOs.linux => DeckColors.phosphorGreen,
       HostOs.windows => DeckColors.meshCyan,
       HostOs.macos => DeckColors.cautionAmber,
+      HostOs.android => DeckColors.phosphorGreen,
     };
 
     return InkWell(
@@ -127,6 +128,7 @@ class _HostRackCard extends StatelessWidget {
                               HostOs.linux => Icons.terminal,
                               HostOs.windows => Icons.window,
                               HostOs.macos => Icons.laptop_mac,
+                              HostOs.android => Icons.phone_android,
                             },
                             size: 14,
                             color: isSelected ? DeckColors.accentOrange : DeckColors.textMid,

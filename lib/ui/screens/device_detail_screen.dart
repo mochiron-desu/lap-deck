@@ -748,6 +748,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   HostOs.linux => Icons.terminal,
                   HostOs.windows => Icons.window,
                   HostOs.macos => Icons.laptop_mac,
+                  HostOs.android => Icons.phone_android,
                 },
                 size: 24,
                 color: DeckColors.primaryAccent,

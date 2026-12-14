@@ -309,6 +309,7 @@ class _DevicesTabState extends State<DevicesTab> {
                             HostOs.linux => Icons.terminal,
                             HostOs.windows => Icons.window,
                             HostOs.macos => Icons.laptop_mac,
+                            HostOs.android => Icons.phone_android,
                           },
                           size: 20,
                           color: isSelected

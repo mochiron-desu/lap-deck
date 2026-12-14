@@ -549,6 +549,24 @@ if (Get-Command lapdog -ErrorAction SilentlyContinue) {
     Write-Output "LAPDOG_NOT_FOUND"
 }
 ''';
+    } else if (host.os == HostOs.android) {
+      script = '''
+echo "===LAPDECK_VITALS==="
+echo "CPU_USAGE:\$(awk '/^cpu /{u=\$2+\$4; t=\$2+\$3+\$4+\$5+\$6+\$7+\$8; if (t>0) printf "%.1f\\n", (u/t)*100; else print "0"}' /proc/stat 2>/dev/null || echo '0')"
+echo "CPU_LOAD:\$(uptime 2>/dev/null | awk -F'load average:' '{ print \$2 }' | cut -d, -f1 | tr -d ' ' || echo '0.00')"
+echo "MEM_INFO:\$(free -m 2>/dev/null | awk '/Mem:/ { printf "%.1f/%.1f GB (%.0f%%)", \$3/1024, \$2/1024, (\$3/\$2)*100 }' || echo '0.0/0.0 GB (0%)')"
+echo "DISK_INFO:\$(df -h /data 2>/dev/null | awk 'NR==2 { printf "%s/%s (%s)", \$3, \$2, \$5 }' || echo '0/0 GB (0%)')"
+echo "UPTIME:\$(uptime -p 2>/dev/null || uptime 2>/dev/null | awk -F'up ' '{print \$2}' | cut -d, -f1 || echo 'Active')"
+if dumpsys window policy 2>/dev/null | grep -q "showing=true" || dumpsys power 2>/dev/null | grep -qE "mWakefulness=(Asleep|Dozing)"; then
+  echo "SESSION_LOCK:LOCKED"
+else
+  echo "SESSION_LOCK:UNLOCKED"
+fi
+echo "===LAPDECK_PROCESSES==="
+ps -eo pid,user,%cpu,%mem,comm --sort=-%cpu 2>/dev/null | head -n 9 | tail -n +2 || true
+echo "===LAPDECK_LAPDOG==="
+lapdog status 2>/dev/null || ~/.local/bin/lapdog status 2>/dev/null || echo "LAPDOG_NOT_FOUND"
+''';
     } else {
       script = '''
 echo "===LAPDECK_VITALS==="
@@ -845,6 +863,14 @@ for sid in \$(loginctl list-sessions --no-legend 2>/dev/null | awk '{print \$1}'
 done
 echo "UNLOCKED"
 ''';
+    } else if (host.os == HostOs.android) {
+      cmd = '''
+if dumpsys window policy 2>/dev/null | grep -q "showing=true" || dumpsys power 2>/dev/null | grep -qE "mWakefulness=(Asleep|Dozing)"; then
+  echo "LOCKED"
+else
+  echo "UNLOCKED"
+fi
+''';
     } else {
       cmd =
           'ioreg -n Root -d1 -a 2>/dev/null | grep -q "<key>CGSSessionScreenIsLocked</key>" && echo "LOCKED" || echo "UNLOCKED"';
@@ -970,6 +996,17 @@ Remove-Item $cmdFile -Force -ErrorAction SilentlyContinue
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/\$(id -u)/bus"
 TMP_OUT="/tmp/lapdeck_screengrab_\$\$.jpg"
 DISPLAY=:0 ffmpeg -f x11grab -i :0.0 -frames:v 1 -update 1 -y "\$TMP_OUT" 2>/dev/null || (gnome-screenshot -f "\$TMP_OUT" 2>/dev/null)
+if [ -f "\$TMP_OUT" ]; then
+  base64 -w 0 "\$TMP_OUT" 2>/dev/null || base64 "\$TMP_OUT"
+  rm -f "\$TMP_OUT"
+else
+  echo "SCREENGRAB_FAILED"
+fi
+''';
+    } else if (host.os == HostOs.android) {
+      cmd = '''
+TMP_OUT="/data/local/tmp/lapdeck_screengrab_\$\$.png"
+/system/bin/screencap -p "\$TMP_OUT" 2>/dev/null
 if [ -f "\$TMP_OUT" ]; then
   base64 -w 0 "\$TMP_OUT" 2>/dev/null || base64 "\$TMP_OUT"
   rm -f "\$TMP_OUT"

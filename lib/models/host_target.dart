@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-enum HostOs { linux, windows, macos }
+enum HostOs { linux, windows, macos, android }
 enum AuthMethod { privateKey, password, tailscaleSsh }
 
 /// Independent reachability state of a peer machine on the network.
@@ -77,6 +77,7 @@ class HostTarget {
       HostOs.linux => 'Linux',
       HostOs.windows => 'Windows',
       HostOs.macos => 'macOS',
+      HostOs.android => 'Android',
     };
   }
 
@@ -93,6 +94,7 @@ class HostTarget {
       HostOs.linux => 'Linux Workstation',
       HostOs.windows => 'Windows Workstation',
       HostOs.macos => 'macOS Workstation',
+      HostOs.android => 'Android Device',
     };
   }
 
@@ -102,6 +104,7 @@ class HostTarget {
       HostOs.windows => 'Lock Windows Session',
       HostOs.linux => 'Lock Linux Session',
       HostOs.macos => 'Lock macOS Session',
+      HostOs.android => 'Lock Android Device',
     };
   }
 
@@ -161,6 +164,18 @@ echo "Failed to verify graphical session lock (LockedHint remained no)." >&2
 exit 1
 ''',
       HostOs.macos => 'pmset displaysleepnow',
+      HostOs.android => '''
+if ! dumpsys window policy 2>/dev/null | grep -q "showing=true"; then
+  input keyevent 223 2>/dev/null || input keyevent 26 2>/dev/null || true
+  sleep 0.6
+fi
+if dumpsys window policy 2>/dev/null | grep -q "showing=true" || dumpsys power 2>/dev/null | grep -qE "mWakefulness=(Asleep|Dozing)"; then
+  echo "LOCK_CONFIRMED:ANDROID_KEYGUARD"
+  exit 0
+fi
+echo "Failed to verify Android device lock." >&2
+exit 1
+''',
     };
   }
 
@@ -168,7 +183,7 @@ exit 1
   String killProcessCommand(int pid) {
     return switch (os) {
       HostOs.windows => 'Stop-Process -Id $pid -Force -ErrorAction Stop',
-      HostOs.linux || HostOs.macos => 'kill -9 $pid',
+      HostOs.linux || HostOs.macos || HostOs.android => 'kill -9 $pid',
     };
   }
 
@@ -178,6 +193,7 @@ exit 1
       HostOs.windows => 'rundll32.exe powrprof.dll,SetSuspendState 0,1,0',
       HostOs.linux => 'systemctl suspend',
       HostOs.macos => 'pmset sleepnow',
+      HostOs.android => 'input keyevent 223',
     };
   }
 
@@ -190,6 +206,8 @@ exit 1
         'Locks the active graphical user session on $name via loginctl/screensaver. Local credentials will be required to unlock the display.',
       HostOs.macos =>
         'Puts the display to sleep and locks the active macOS session on $name.',
+      HostOs.android =>
+        'Locks the screen on $name via Android keyguard/sleep. Device PIN or biometrics will be required to unlock.',
     };
   }
 
@@ -363,6 +381,24 @@ exit 1
           os: HostOs.windows,
           directIp: '192.168.29.61',
           description: 'Secondary Rig • Windows 11 / WSL2',
+          isOnline: false,
+          isDirect: false,
+          pingMs: null,
+          peerStatus: PeerStatus.unknown,
+          sshStatus: ServiceStatus.unknown,
+          agentStatus: ServiceStatus.unknown,
+          lapdogDaemonStatus: ServiceStatus.unknown,
+        ),
+        const HostTarget(
+          id: 'host-pixel7a',
+          name: 'pixel-7a',
+          tailscaleIp: '100.67.64.17',
+          port: 22,
+          username: 'u0_a297',
+          authMethod: AuthMethod.privateKey,
+          os: HostOs.android,
+          directIp: '192.168.29.145',
+          description: 'Pixel 7a • Termux / Android 16',
           isOnline: false,
           isDirect: false,
           pingMs: null,

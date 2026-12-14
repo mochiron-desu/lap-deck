@@ -6,6 +6,7 @@ import '../models/notification_settings.dart';
 
 class StorageService {
   static const String _keyHosts = 'lapdeck_saved_hosts_v2';
+  static const String _keySeededPixel7a = 'lapdeck_seeded_pixel7a_v1';
   static const String _keyActiveHost = 'lapdeck_active_host_id';
   static const String _keyNotificationSettings = 'lapdeck_notification_settings_v1';
   static const String _keyInstalledCommitSha = 'lapdeck_installed_commit_sha';
@@ -57,13 +58,11 @@ class StorageService {
   Future<void> _seedDefaultCredentials() async {
     if (defaultPersonalKey.trim().isNotEmpty) {
       final key = defaultPersonalKey.trim();
-      final cred1 = await _secureStorage.read(key: '$_secKeyPrefix' 'host-surajworklaptop');
-      if (cred1 == null || cred1.trim().isEmpty) {
-        await saveHostCredential('host-surajworklaptop', key);
-      }
-      final cred2 = await _secureStorage.read(key: '$_secKeyPrefix' 'host-mochirondesu');
-      if (cred2 == null || cred2.trim().isEmpty) {
-        await saveHostCredential('host-mochirondesu', key);
+      for (final host in HostTarget.defaultHosts) {
+        final cred = await _secureStorage.read(key: '$_secKeyPrefix${host.id}');
+        if (cred == null || cred.trim().isEmpty) {
+          await saveHostCredential(host.id, key);
+        }
       }
     }
     final savedToken = await _secureStorage.read(key: _keyGlobalConnectorToken);
@@ -90,9 +89,22 @@ class StorageService {
             if (h.id == 'host-mochirondesu' && h.username == 'suraj') {
               return h.copyWith(username: 'qwerk');
             }
+            if (h.id == 'host-pixel7a' && h.os == HostOs.linux) {
+              return h.copyWith(os: HostOs.android);
+            }
             return h;
           })
           .toList();
+      if (!(_prefs.getBool(_keySeededPixel7a) ?? false)) {
+        _prefs.setBool(_keySeededPixel7a, true);
+        if (!hosts.any((h) => h.id == 'host-pixel7a')) {
+          final pixelDefault = HostTarget.defaultHosts.firstWhere(
+            (h) => h.id == 'host-pixel7a',
+          );
+          hosts.add(pixelDefault);
+          saveHosts(hosts);
+        }
+      }
       return hosts;
     } catch (_) {
       return HostTarget.defaultHosts;

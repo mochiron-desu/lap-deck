@@ -13,7 +13,7 @@ import 'package:lap_deck/services/notification_service.dart';
 void main() {
   test('HostTarget default hosts do not hardcode online or stale latency', () {
     final hosts = HostTarget.defaultHosts;
-    expect(hosts.length, 2);
+    expect(hosts.length, 3);
     expect(hosts[0].name, 'surajworklaptop');
     expect(hosts[0].tailscaleIp, '100.118.7.117');
     expect(hosts[0].peerStatus, PeerStatus.unknown);
@@ -28,6 +28,12 @@ void main() {
     expect(hosts[1].lockSessionCommand, contains('LockWorkStation'));
     expect(hosts[1].lockSessionCommand, contains('schtasks.exe'));
     expect(hosts[1].lockSessionCommand, isNot(contains('2>nul &')));
+
+    expect(hosts[2].name, 'pixel-7a');
+    expect(hosts[2].tailscaleIp, '100.67.64.17');
+    expect(hosts[2].peerStatus, PeerStatus.unknown);
+    expect(hosts[2].sshStatus, ServiceStatus.unknown);
+    expect(hosts[2].hasFreshLatency, isFalse);
     expect(hosts[1].killProcessCommand(4321), contains('Stop-Process -Id 4321'));
     expect(hosts[0].killProcessCommand(4321), 'kill -9 4321');
   });
