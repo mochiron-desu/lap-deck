@@ -273,6 +273,7 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
   }
 
   void _handleSelectHost(HostTarget host) {
+    if (!host.supportsConnectorAgent) return;
     final previousId = _selectedHostId;
     setState(() {
       _selectedHostId = host.id;

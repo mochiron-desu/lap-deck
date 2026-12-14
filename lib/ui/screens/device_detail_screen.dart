@@ -820,7 +820,9 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
             ],
           ),
-          if (!_isGlobalTarget && widget.onSelectAsTarget != null) ...[
+          if (!_isGlobalTarget &&
+              widget.onSelectAsTarget != null &&
+              _currentHost.supportsConnectorAgent) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
@@ -907,34 +909,36 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => AiChatScreen(
-                          initialHost: _currentHost,
-                          availableHosts: widget.storage.loadHosts(),
-                          storage: widget.storage,
-                          connectorService: ConnectorService(),
+              if (_currentHost.supportsConnectorAgent) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => AiChatScreen(
+                            initialHost: _currentHost,
+                            availableHosts: widget.storage.loadHosts(),
+                            storage: widget.storage,
+                            connectorService: ConnectorService(),
+                          ),
                         ),
+                      );
+                    },
+                    icon: const Icon(Icons.smart_toy_outlined, size: 16),
+                    label: const Text('AI Console'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DeckColors.surfaceElevated,
+                      foregroundColor: DeckColors.primaryAccent,
+                      minimumSize: const Size.fromHeight(42),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        side: const BorderSide(color: DeckColors.borderSubtle),
                       ),
-                    );
-                  },
-                  icon: const Icon(Icons.smart_toy_outlined, size: 16),
-                  label: const Text('AI Console'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: DeckColors.surfaceElevated,
-                    foregroundColor: DeckColors.primaryAccent,
-                    minimumSize: const Size.fromHeight(42),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: DeckColors.borderSubtle),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
           const Divider(color: DeckColors.borderSubtle, height: 24),

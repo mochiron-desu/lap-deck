@@ -1394,7 +1394,8 @@ fi
     final hasIssue = active.peerStatus == PeerStatus.unreachable ||
         active.peerStatus == PeerStatus.offline ||
         active.sshStatus == ServiceStatus.unavailable ||
-        active.agentStatus == ServiceStatus.unavailable;
+        (active.supportsConnectorAgent &&
+            active.agentStatus == ServiceStatus.unavailable);
 
     if (!hasIssue) return const SizedBox.shrink();
 
@@ -1539,7 +1540,12 @@ fi
               const SizedBox(height: 4),
               _buildKeyValueRow('SSH Service', active.sshStatusLabel),
               const SizedBox(height: 4),
-              _buildKeyValueRow('LAPDECK Agent', active.agentStatusLabel),
+              _buildKeyValueRow(
+                'LAPDECK Agent',
+                active.supportsConnectorAgent
+                    ? active.agentStatusLabel
+                    : 'N/A (Android)',
+              ),
               if (active.lastError != null) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -1597,6 +1603,7 @@ fi
       subsystemFailure =
           'Subsystem failed: SSH service on ${active.name} (port ${active.port})';
     } else if (active != null &&
+        active.supportsConnectorAgent &&
         active.agentStatus == ServiceStatus.unavailable) {
       healthColor = DeckColors.warning;
       healthTitle = 'SSH connected · Telemetry degraded';
@@ -1946,8 +1953,12 @@ fi
                   Expanded(
                     child: _buildSubsystemChip(
                       'Agent',
-                      active.agentStatusLabel,
-                      _serviceStatusColor(active.agentStatus),
+                      active.supportsConnectorAgent
+                          ? active.agentStatusLabel
+                          : 'N/A (Android)',
+                      active.supportsConnectorAgent
+                          ? _serviceStatusColor(active.agentStatus)
+                          : DeckColors.mutedText,
                     ),
                   ),
                   const SizedBox(width: 8),

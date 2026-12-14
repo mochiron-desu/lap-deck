@@ -154,10 +154,12 @@ class ConnectorService {
     Set<String> localUserStoppedIds = const {},
   }) async {
     final now = DateTime.now();
+    final connectorHosts =
+        configuredHosts.where((h) => h.supportsConnectorAgent).toList();
 
-    // 1. Query all configured hosts in parallel
+    // 1. Query all connector-capable hosts in parallel
     final initialResults = await Future.wait(
-      configuredHosts.map((host) async {
+      connectorHosts.map((host) async {
         final secret = await getSecretForHost(host);
         final health = await fetchHealth(
           host,
@@ -172,7 +174,7 @@ class ConnectorService {
     // 2. Collect mesh-wide user_stopped states and check for any dynamically discovered nodes
     final meshUserStoppedByOs = <String, bool>{};
     final knownIps = <String>{};
-    for (final h in configuredHosts) {
+    for (final h in connectorHosts) {
       if (h.tailscaleIp.isNotEmpty) knownIps.add(h.tailscaleIp);
       if (h.directIp != null && h.directIp!.isNotEmpty) {
         knownIps.add(h.directIp!);

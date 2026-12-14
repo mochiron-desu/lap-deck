@@ -507,78 +507,104 @@ class _DevicesTabState extends State<DevicesTab> {
             child: Row(
               children: [
                 Expanded(
-                  child: TextButton.icon(
-                    onPressed: isSelected
-                        ? null
-                        : () {
-                            widget.onSelectHost(host);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Global target set to ${host.name}',
-                                ),
-                                duration: const Duration(seconds: 2),
+                  child: !host.supportsConnectorAgent
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.phonelink_lock,
+                                size: 14,
+                                color: DeckColors.mutedText,
                               ),
-                            );
-                          },
-                    icon: Icon(
-                      isSelected
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 15,
-                      color: isSelected
-                          ? DeckColors.primaryAccent
-                          : DeckColors.secondaryText,
-                    ),
-                    label: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        isSelected ? 'Selected' : 'Set target',
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: isSelected
-                              ? DeckColors.primaryAccent
-                              : DeckColors.secondaryText,
+                              const SizedBox(width: 6),
+                              Text(
+                                'Peer only',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: DeckColors.mutedText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : TextButton.icon(
+                          onPressed: isSelected
+                              ? null
+                              : () {
+                                  widget.onSelectHost(host);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Global target set to ${host.name}',
+                                      ),
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                          icon: Icon(
+                            isSelected
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            size: 15,
+                            color: isSelected
+                                ? DeckColors.primaryAccent
+                                : DeckColors.secondaryText,
+                          ),
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              isSelected ? 'Selected' : 'Set target',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isSelected
+                                    ? DeckColors.primaryAccent
+                                    : DeckColors.secondaryText,
+                              ),
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size.fromHeight(40),
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            alignment: Alignment.centerLeft,
+                          ),
                         ),
-                      ),
-                    ),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size.fromHeight(40),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      alignment: Alignment.centerLeft,
-                    ),
-                  ),
                 ),
                 Container(
                   width: 1,
                   height: 20,
                   color: DeckColors.borderSubtle,
                 ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
-                  icon: const Icon(Icons.smart_toy_outlined, size: 17),
-                  color: DeckColors.primaryAccent,
-                  tooltip: 'AI Console on ${host.name}',
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => AiChatScreen(
-                          initialHost: host,
-                          availableHosts: widget.hosts,
-                          storage: widget.storage,
-                          connectorService:
-                              widget.connectorService ?? ConnectorService(),
-                          notificationService: widget.notificationService,
+                if (host.supportsConnectorAgent)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+                    icon: const Icon(Icons.smart_toy_outlined, size: 17),
+                    color: DeckColors.primaryAccent,
+                    tooltip: 'AI Console on ${host.name}',
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => AiChatScreen(
+                            initialHost: host,
+                            availableHosts: widget.hosts,
+                            storage: widget.storage,
+                            connectorService:
+                                widget.connectorService ?? ConnectorService(),
+                            notificationService: widget.notificationService,
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                ),
+                      );
+                    },
+                  ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 4),

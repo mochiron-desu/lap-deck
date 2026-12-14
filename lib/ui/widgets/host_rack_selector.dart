@@ -56,7 +56,9 @@ class HostRackSelector extends StatelessWidget {
             return _HostRackCard(
               host: host,
               isSelected: isSelected,
-              onTap: () => onSelectHost(host),
+              onTap: host.supportsConnectorAgent
+                  ? () => onSelectHost(host)
+                  : null,
               onEdit: () => onEditHost(host),
             );
           },
@@ -69,7 +71,7 @@ class HostRackSelector extends StatelessWidget {
 class _HostRackCard extends StatelessWidget {
   final HostTarget host;
   final bool isSelected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback onEdit;
 
   const _HostRackCard({

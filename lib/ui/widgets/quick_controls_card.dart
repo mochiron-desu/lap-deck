@@ -120,54 +120,78 @@ class QuickControlsCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _buildControlButton(
-                    context,
-                    icon: Icons.sync,
-                    label: 'Sync Skills',
-                    subtitle: 'Sync Antigravity mesh',
-                    color: DeckColors.informational,
-                    onTap: () => onTrigger(
-                      'sync-skills',
-                      'Sync Skills',
-                      host?.os == HostOs.windows
-                          ? 'python -m antigravity_sync 2>\$null; exit 0'
-                          : 'python3 -m antigravity_sync 2>/dev/null || true',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildControlButton(
-                    context,
-                    icon: Icons.power_settings_new,
-                    label: 'Sleep Device',
-                    subtitle: 'Suspend workstation',
-                    color: DeckColors.error,
-                    onTap: () => _confirmAction(
+          if (host?.supportsConnectorAgent ?? true) ...[
+            const SizedBox(height: 10),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _buildControlButton(
                       context,
-                      title: 'Suspend $targetName?',
-                      message:
-                          'Puts $targetName (${host?.tailscaleIp ?? ""}) into system sleep mode. Physical wake or Wake-on-LAN will be required to reconnect.',
-                      confirmLabel: 'Suspend $targetName',
-                      confirmColor: DeckColors.error,
-                      onConfirm: () => onTrigger(
-                        'sleep-rig',
-                        'Sleep Device',
-                        host?.sleepDeviceCommand ??
-                            'systemctl suspend 2>/dev/null || rundll32.exe powrprof.dll,SetSuspendState 0,1,0',
+                      icon: Icons.sync,
+                      label: 'Sync Skills',
+                      subtitle: 'Sync Antigravity mesh',
+                      color: DeckColors.informational,
+                      onTap: () => onTrigger(
+                        'sync-skills',
+                        'Sync Skills',
+                        host?.os == HostOs.windows
+                            ? 'python -m antigravity_sync 2>\$null; exit 0'
+                            : 'python3 -m antigravity_sync 2>/dev/null || true',
                       ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _buildControlButton(
+                      context,
+                      icon: Icons.power_settings_new,
+                      label: 'Sleep Device',
+                      subtitle: 'Suspend workstation',
+                      color: DeckColors.error,
+                      onTap: () => _confirmAction(
+                        context,
+                        title: 'Suspend $targetName?',
+                        message:
+                            'Puts $targetName (${host?.tailscaleIp ?? ""}) into system sleep mode. Physical wake or Wake-on-LAN will be required to reconnect.',
+                        confirmLabel: 'Suspend $targetName',
+                        confirmColor: DeckColors.error,
+                        onConfirm: () => onTrigger(
+                          'sleep-rig',
+                          'Sleep Device',
+                          host?.sleepDeviceCommand ??
+                              'systemctl suspend 2>/dev/null || rundll32.exe powrprof.dll,SetSuspendState 0,1,0',
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ] else ...[
+            const SizedBox(height: 10),
+            _buildControlButton(
+              context,
+              icon: Icons.power_settings_new,
+              label: 'Sleep Device',
+              subtitle: 'Turn off screen',
+              color: DeckColors.error,
+              onTap: () => _confirmAction(
+                context,
+                title: 'Sleep $targetName?',
+                message:
+                    'Puts $targetName (${host?.tailscaleIp ?? ""}) to sleep immediately.',
+                confirmLabel: 'Sleep $targetName',
+                confirmColor: DeckColors.error,
+                onConfirm: () => onTrigger(
+                  'sleep-rig',
+                  'Sleep Device',
+                  host?.sleepDeviceCommand ?? 'input keyevent 223',
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -99,6 +99,8 @@ class HostTarget {
   }
 
   /// Accurate OS-specific lock action label based on actual backend support.
+  bool get supportsConnectorAgent => os != HostOs.android;
+
   String get lockActionTitle {
     return switch (os) {
       HostOs.windows => 'Lock Windows Session',
