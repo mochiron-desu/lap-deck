@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -77,6 +78,22 @@ class MainActivity : FlutterActivity() {
                             result.success(ok)
                         } catch (e: Exception) {
                             result.error("INSTALL_ERROR", e.message ?: "Failed to launch installer", null)
+                        }
+                    }
+                }
+                "addCalendarEvent" -> {
+                    val title = call.argument<String>("title") ?: "Antigravity Quota Refresh"
+                    val description = call.argument<String>("description") ?: ""
+                    val beginTimeMs = call.argument<Number>("beginTimeMs")?.toLong() ?: 0L
+                    val endTimeMs = call.argument<Number>("endTimeMs")?.toLong() ?: (beginTimeMs + 15L * 60L * 1000L)
+                    if (beginTimeMs <= 0L) {
+                        result.error("INVALID_TIME", "beginTimeMs must be > 0", null)
+                    } else {
+                        try {
+                            val ok = launchCalendarInsert(title, description, beginTimeMs, endTimeMs)
+                            result.success(ok)
+                        } catch (e: Exception) {
+                            result.error("CALENDAR_ERROR", e.message ?: "Failed to open calendar", null)
                         }
                     }
                 }
@@ -220,5 +237,26 @@ class MainActivity : FlutterActivity() {
         }
         startActivity(installIntent)
         return true
+    }
+
+    private fun launchCalendarInsert(
+        title: String,
+        description: String,
+        beginTimeMs: Long,
+        endTimeMs: Long
+    ): Boolean {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title)
+            putExtra(CalendarContract.Events.DESCRIPTION, description)
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginTimeMs)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endTimeMs)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(packageManager) != null) {
+            startActivity(intent)
+            return true
+        }
+        return false
     }
 }

@@ -12,11 +12,13 @@ import '../../services/ssh_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/app_logger.dart';
 import '../widgets/log_viewer_sheet.dart';
+import '../widgets/quota_usage_view.dart';
 import 'ai_chat_screen.dart';
 
 enum ConnectorSubSection {
   overview,
   peers,
+  quota,
   aiConsole,
   activity,
   logsAndErrors,
@@ -32,6 +34,8 @@ class ConnectorTab extends StatefulWidget {
   final NotificationService? notificationService;
   final Function(HostTarget) onSelectHost;
   final ConnectorSubSection? requestedSubSection;
+  final QuotaUsageData? initialQuotaUsage;
+  final ValueChanged<QuotaUsageData>? onQuotaUpdated;
 
   const ConnectorTab({
     super.key,
@@ -43,6 +47,8 @@ class ConnectorTab extends StatefulWidget {
     this.notificationService,
     required this.onSelectHost,
     this.requestedSubSection,
+    this.initialQuotaUsage,
+    this.onQuotaUpdated,
   });
 
   @override
@@ -64,6 +70,9 @@ class _ConnectorTabState extends State<ConnectorTab> {
   final Set<String> _localUserStoppedIds = {};
 
   // Secondary tabs runtime caches
+  QuotaUsageData? _quotaUsage;
+  bool _isQuotaLoading = false;
+  String? _quotaError;
   List<ConnectorApiItem> _discoveredApis = [];
   List<ConnectorErrorItem> _errorLogs = [];
   Map<String, dynamic> _errorStats = {};
@@ -82,6 +91,7 @@ class _ConnectorTabState extends State<ConnectorTab> {
   @override
   void initState() {
     super.initState();
+    _quotaUsage = widget.initialQuotaUsage;
     if (widget.requestedSubSection != null) {
       _activeSection = widget.requestedSubSection!;
     }
@@ -100,9 +110,16 @@ class _ConnectorTabState extends State<ConnectorTab> {
   @override
   void didUpdateWidget(covariant ConnectorTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialQuotaUsage != null &&
+        widget.initialQuotaUsage != oldWidget.initialQuotaUsage) {
+      _quotaUsage = widget.initialQuotaUsage;
+    }
     if (widget.requestedSubSection != null &&
         widget.requestedSubSection != oldWidget.requestedSubSection) {
       setState(() => _activeSection = widget.requestedSubSection!);
+      if (widget.requestedSubSection == ConnectorSubSection.quota) {
+        _refreshQuota();
+      }
     }
     if (oldWidget.hosts.length != widget.hosts.length) {
       _refreshPeersDashboard(silent: true);
@@ -143,6 +160,74 @@ class _ConnectorTabState extends State<ConnectorTab> {
     return _peerStates.isNotEmpty ? _peerStates.first : null;
   }
 
+  Future<void> _refreshQuota({bool forceRefresh = false}) async {
+    if (_isQuotaLoading) return;
+    if (mounted) {
+      setState(() {
+        _isQuotaLoading = true;
+        _quotaError = null;
+      });
+    }
+
+    try {
+      final candidateHosts = <HostTarget>[];
+      final primary = _primaryOnlinePeer?.host;
+      if (primary != null && primary.supportsConnectorAgent) {
+        candidateHosts.add(primary);
+      }
+      if (widget.activeHost != null &&
+          widget.activeHost!.supportsConnectorAgent &&
+          !candidateHosts.any((h) => h.id == widget.activeHost!.id)) {
+        candidateHosts.add(widget.activeHost!);
+      }
+      for (final h in widget.hosts) {
+        if (h.supportsConnectorAgent &&
+            !candidateHosts.any((c) => c.id == h.id)) {
+          candidateHosts.add(h);
+        }
+      }
+
+      QuotaUsageData? fetched;
+      for (final host in candidateHosts) {
+        final secret = await _getSecret(host);
+        final res = await widget.connectorService.fetchUsage(
+          host,
+          secret: secret,
+          forceRefresh: forceRefresh,
+        );
+        if (res != null && res.ok) {
+          fetched = res;
+          break;
+        }
+        fetched ??= res;
+      }
+
+      if (mounted) {
+        setState(() {
+          if (fetched != null) {
+            _quotaUsage = fetched;
+            if (fetched.ok) {
+              widget.onQuotaUpdated?.call(fetched);
+            } else {
+              _quotaError = fetched.error;
+            }
+          } else {
+            _quotaError = widget.connectorService.lastErrorDetail ??
+                'Unable to reach any Connector peer for quota data.';
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _quotaError = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isQuotaLoading = false);
+      }
+    }
+  }
+
   Future<void> _refreshCurrentView() async {
     if (_activeSection == ConnectorSubSection.overview ||
         _activeSection == ConnectorSubSection.peers) {
@@ -175,6 +260,10 @@ class _ConnectorTabState extends State<ConnectorTab> {
         case ConnectorSubSection.overview:
         case ConnectorSubSection.peers:
         case ConnectorSubSection.aiConsole:
+          break;
+
+        case ConnectorSubSection.quota:
+          await _refreshQuota();
           break;
 
         case ConnectorSubSection.activity:
@@ -1110,6 +1199,18 @@ class _ConnectorTabState extends State<ConnectorTab> {
           ),
           const SizedBox(width: 8),
           _buildNavPill(
+            isSelected: _activeSection == ConnectorSubSection.quota,
+            label: 'Quota',
+            icon: Icons.bolt_rounded,
+            onTap: () {
+              if (_activeSection != ConnectorSubSection.quota) {
+                setState(() => _activeSection = ConnectorSubSection.quota);
+                _refreshQuota();
+              }
+            },
+          ),
+          const SizedBox(width: 8),
+          _buildNavPill(
             isSelected: _activeSection == ConnectorSubSection.aiConsole,
             label: 'AI Console',
             icon: Icons.smart_toy_outlined,
@@ -1224,6 +1325,13 @@ class _ConnectorTabState extends State<ConnectorTab> {
       ConnectorSubSection.overview ||
       ConnectorSubSection.peers =>
         _buildLivePeerDashboard(),
+      ConnectorSubSection.quota => QuotaUsageView(
+          usage: _quotaUsage,
+          isLoading: _isQuotaLoading,
+          errorMessage: _quotaError,
+          onRefresh: ({bool forceRefresh = false}) =>
+              _refreshQuota(forceRefresh: forceRefresh),
+        ),
       ConnectorSubSection.aiConsole => AiChatScreen(
           initialHost: defaultAiHost,
           availableHosts: widget.hosts.isNotEmpty

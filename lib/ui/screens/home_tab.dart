@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../theme/deck_theme.dart';
+import '../../models/connector_models.dart';
 import '../../models/host_target.dart';
 import '../../models/notification_settings.dart';
 import '../../models/vitals_data.dart';
@@ -9,6 +10,9 @@ import '../../services/notification_service.dart';
 import '../../services/ssh_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/terminal_session_controller.dart';
+import '../widgets/agent_activity_badge.dart';
+import '../widgets/quota_usage_view.dart';
+import 'ai_chat_screen.dart';
 import 'connector_tab.dart';
 import 'device_detail_screen.dart';
 import 'host_config_dialog.dart';
@@ -22,6 +26,9 @@ class HomeTab extends StatefulWidget {
   final bool isVitalsLoading;
   final bool localTailscaleActive;
   final DateTime? lastNetworkCheckAt;
+  final Map<String, ConnectorHealthData> connectorHealthByHost;
+  final QuotaUsageData? quotaUsage;
+  final bool isQuotaLoading;
   final StorageService storage;
   final SshService sshService;
   final TerminalSessionController terminalController;
@@ -44,6 +51,9 @@ class HomeTab extends StatefulWidget {
     required this.isVitalsLoading,
     required this.localTailscaleActive,
     required this.lastNetworkCheckAt,
+    this.connectorHealthByHost = const {},
+    this.quotaUsage,
+    this.isQuotaLoading = false,
     required this.storage,
     required this.sshService,
     required this.terminalController,
@@ -191,6 +201,9 @@ class _HomeTabState extends State<HomeTab> {
   ) {
     final statusColor = _peerStatusColor(host);
     final statusText = _peerStatusSummary(host);
+    final liveActivity =
+        widget.connectorHealthByHost[host.id]?.agentActivity ??
+            AgentActivityState.idle;
 
     return Material(
       color: isSelected ? DeckColors.surfaceElevated : DeckColors.background,
@@ -243,6 +256,9 @@ class _HomeTabState extends State<HomeTab> {
                                   ),
                         ),
                         if (isSelected) _buildSelectedBadge(),
+                        if (host.supportsConnectorAgent &&
+                            liveActivity.isWorking)
+                          AgentActivityCompactPill(activity: liveActivity),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -1247,6 +1263,17 @@ fi
                         const SizedBox(height: 16),
                       ],
 
+                      // 4b. Antigravity Quota Glance Card
+                      QuotaGlanceCard(
+                        usage: widget.quotaUsage,
+                        isLoading: widget.isQuotaLoading,
+                        onTap: () => widget.onNavigateTab(
+                          2,
+                          connectorSection: ConnectorSubSection.quota,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
                       // 5. Context-Aware Quick Actions + Operation Feedback
                       _buildQuickActionsSection(active),
                       const SizedBox(height: 20),
@@ -1977,6 +2004,31 @@ fi
                   ),
                 ],
               ),
+              if (active.supportsConnectorAgent) ...[
+                const SizedBox(height: 10),
+                AgentActivityBanner(
+                  activity: widget.connectorHealthByHost[active.id]
+                          ?.agentActivity ??
+                      AgentActivityState.idle,
+                  isOnline: widget.connectorHealthByHost.containsKey(active.id) ||
+                      active.isOnline,
+                  onTap: widget.connectorService == null
+                      ? null
+                      : () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => AiChatScreen(
+                                initialHost: active,
+                                availableHosts: widget.hosts,
+                                storage: widget.storage,
+                                connectorService: widget.connectorService!,
+                                notificationService: widget.notificationService,
+                              ),
+                            ),
+                          );
+                        },
+                ),
+              ],
             ],
           ),
         ),
@@ -2443,6 +2495,9 @@ fi
   Widget _buildDeviceRow(HostTarget host, bool isSelected) {
     final statusColor = _peerStatusColor(host);
     final statusLabel = _peerStatusSummary(host);
+    final liveActivity =
+        widget.connectorHealthByHost[host.id]?.agentActivity ??
+            AgentActivityState.idle;
 
     return Material(
       color: DeckColors.surfaceSecondary,
@@ -2510,6 +2565,9 @@ fi
                                   ),
                         ),
                         if (isSelected) _buildSelectedBadge(),
+                        if (host.supportsConnectorAgent &&
+                            liveActivity.isWorking)
+                          AgentActivityCompactPill(activity: liveActivity),
                       ],
                     ),
                     const SizedBox(height: 3),

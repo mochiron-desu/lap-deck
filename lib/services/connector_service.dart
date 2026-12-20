@@ -1246,6 +1246,27 @@ class ConnectorService {
     ];
   }
 
+  /// Fetch Antigravity quota and usage breakdown from GET /api/usage.
+  Future<QuotaUsageData?> fetchUsage(
+    HostTarget host, {
+    String? secret,
+    bool forceRefresh = false,
+    Duration timeout = const Duration(seconds: 18),
+  }) async {
+    final res = await _request(
+      host: host,
+      path: '/api/usage',
+      method: 'GET',
+      queryParams: forceRefresh ? const {'refresh': '1'} : null,
+      secret: secret,
+      timeout: timeout,
+    );
+    if (res != null) {
+      return QuotaUsageData.fromJson(res);
+    }
+    return null;
+  }
+
   String _basename(String fullPath) {
     final normalized = fullPath.replaceAll('\\', '/');
     final trimmed = normalized.endsWith('/') && normalized.length > 1

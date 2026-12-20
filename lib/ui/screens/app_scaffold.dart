@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../models/connector_models.dart';
 import '../../models/host_target.dart';
 import '../../models/notification_settings.dart';
 import '../../models/vitals_data.dart';
@@ -53,6 +55,14 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
 
   // Per-host cached telemetry keyed by stable host.id
   final Map<String, TelemetryBundle> _telemetryByHost = {};
+  // Per-host live Connector /api/health (includes agent_activity)
+  final Map<String, ConnectorHealthData> _connectorHealthByHost = {};
+
+  QuotaUsageData? _quotaUsage;
+  bool _isQuotaLoading = false;
+  Timer? _liveActivityTimer;
+  bool _isPollingHealth = false;
+  bool _isForeground = true;
 
   bool _isRefreshing = false;
   bool _localTailscaleActive = false;
@@ -72,6 +82,8 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshNetworkState();
+      _pollConnectorHealth();
+      _refreshQuotaUsage();
       _checkOtaUpdatesInBackground();
     });
   }
@@ -87,6 +99,7 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _liveActivityTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -94,8 +107,121 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Refresh reachability on resume without changing selected target
+      _isForeground = true;
+      // Refresh reachability and live agent activity on resume
       _refreshNetworkState();
+      _pollConnectorHealth();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _isForeground = false;
+      _liveActivityTimer?.cancel();
+    }
+  }
+
+  bool get _anyNodeWorking => _connectorHealthByHost.values
+      .any((h) => h.agentActivity.isWorking);
+
+  void _scheduleNextActivityPoll() {
+    _liveActivityTimer?.cancel();
+    if (!mounted || !_isForeground) return;
+    final interval = _anyNodeWorking
+        ? const Duration(seconds: 4)
+        : const Duration(seconds: 15);
+    _liveActivityTimer = Timer(interval, _pollConnectorHealth);
+  }
+
+  Future<void> _pollConnectorHealth() async {
+    if (_isPollingHealth || !mounted) return;
+    final connectorHosts =
+        _hosts.where((h) => h.supportsConnectorAgent).toList();
+    if (connectorHosts.isEmpty) {
+      _scheduleNextActivityPoll();
+      return;
+    }
+
+    _isPollingHealth = true;
+    try {
+      final results = await Future.wait(
+        connectorHosts.map((host) async {
+          final secret = await widget.storage.getConnectorToken(host.id);
+          final health = await widget.connectorService.fetchHealth(
+            host,
+            secret: secret,
+            timeout: const Duration(seconds: 4),
+          );
+          return (hostId: host.id, health: health);
+        }),
+      );
+
+      if (mounted) {
+        setState(() {
+          for (final item in results) {
+            if (item.health != null) {
+              _connectorHealthByHost[item.hostId] = item.health!;
+            }
+          }
+        });
+      }
+    } catch (_) {
+      // Silent background poll
+    } finally {
+      _isPollingHealth = false;
+      _scheduleNextActivityPoll();
+    }
+  }
+
+  Future<void> _refreshQuotaUsage({bool forceRefresh = false}) async {
+    if (_isQuotaLoading) return;
+    final connectorHosts =
+        _hosts.where((h) => h.supportsConnectorAgent).toList();
+    if (connectorHosts.isEmpty) return;
+
+    // Prefer active host if connector-capable, else first online connector host
+    HostTarget? target =
+        (_activeHost != null && _activeHost!.supportsConnectorAgent)
+            ? _activeHost
+            : null;
+    target ??= connectorHosts.firstWhere(
+      (h) => _connectorHealthByHost.containsKey(h.id) || h.isOnline,
+      orElse: () => connectorHosts.first,
+    );
+
+    if (mounted) {
+      setState(() => _isQuotaLoading = true);
+    }
+    try {
+      final secret = await widget.storage.getConnectorToken(target.id);
+      var usage = await widget.connectorService.fetchUsage(
+        target,
+        secret: secret,
+        forceRefresh: forceRefresh,
+      );
+      // Fallback to another connector host if primary failed
+      if (usage == null || !usage.ok) {
+        for (final alt in connectorHosts) {
+          if (alt.id == target.id) continue;
+          final altSecret = await widget.storage.getConnectorToken(alt.id);
+          final altUsage = await widget.connectorService.fetchUsage(
+            alt,
+            secret: altSecret,
+            forceRefresh: forceRefresh,
+          );
+          if (altUsage != null && altUsage.ok) {
+            usage = altUsage;
+            break;
+          }
+        }
+      }
+      if (mounted && usage != null) {
+        setState(() => _quotaUsage = usage);
+      }
+    } catch (_) {
+      // Keep previous cached quota if fetch fails
+    } finally {
+      if (mounted) {
+        setState(() => _isQuotaLoading = false);
+      }
     }
   }
 
@@ -364,6 +490,9 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               isVitalsLoading: _isRefreshing,
               localTailscaleActive: _localTailscaleActive,
               lastNetworkCheckAt: _lastNetworkCheckAt,
+              connectorHealthByHost: _connectorHealthByHost,
+              quotaUsage: _quotaUsage,
+              isQuotaLoading: _isQuotaLoading,
               storage: widget.storage,
               sshService: widget.sshService,
               terminalController: widget.terminalController,
@@ -373,6 +502,8 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               onSelectHost: _handleSelectHost,
               onRefresh: () {
                 _refreshNetworkState();
+                _pollConnectorHealth();
+                _refreshQuotaUsage();
                 _checkOtaUpdatesInBackground();
               },
               onNavigateTab: (index, {connectorSection}) => setState(() {
@@ -388,6 +519,7 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
             DevicesTab(
               hosts: _hosts,
               activeHost: activeHost,
+              connectorHealthByHost: _connectorHealthByHost,
               storage: widget.storage,
               sshService: widget.sshService,
               terminalController: widget.terminalController,
@@ -395,7 +527,10 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               notificationService: widget.notificationService,
               onSelectHost: _handleSelectHost,
               onHostsUpdated: _reloadHosts,
-              onRefresh: () => _refreshNetworkState(),
+              onRefresh: () {
+                _refreshNetworkState();
+                _pollConnectorHealth();
+              },
               onTelemetryUpdated: _handleUpdateHostTelemetry,
               isRefreshing: _isRefreshing,
             ),
@@ -409,6 +544,10 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               notificationService: widget.notificationService,
               onSelectHost: _handleSelectHost,
               requestedSubSection: _requestedConnectorSection,
+              initialQuotaUsage: _quotaUsage,
+              onQuotaUpdated: (u) {
+                if (mounted) setState(() => _quotaUsage = u);
+              },
             ),
             // Tab 3: Settings
             SettingsTab(

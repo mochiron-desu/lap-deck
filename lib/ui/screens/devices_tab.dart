@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../theme/deck_theme.dart';
+import '../../models/connector_models.dart';
 import '../../models/host_target.dart';
 import '../../services/connector_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/ssh_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/terminal_session_controller.dart';
+import '../widgets/agent_activity_badge.dart';
 import 'ai_chat_screen.dart';
 import 'device_detail_screen.dart';
 import 'host_config_dialog.dart';
@@ -17,6 +19,7 @@ import 'terminal_tab.dart';
 class DevicesTab extends StatefulWidget {
   final List<HostTarget> hosts;
   final HostTarget? activeHost;
+  final Map<String, ConnectorHealthData> connectorHealthByHost;
   final StorageService storage;
   final SshService sshService;
   final TerminalSessionController terminalController;
@@ -32,6 +35,7 @@ class DevicesTab extends StatefulWidget {
     super.key,
     required this.hosts,
     required this.activeHost,
+    this.connectorHealthByHost = const {},
     required this.storage,
     required this.sshService,
     required this.terminalController,
@@ -496,6 +500,33 @@ class _DevicesTabState extends State<DevicesTab> {
                       ),
                     ],
                   ),
+                  if (host.supportsConnectorAgent) ...[
+                    const SizedBox(height: 10),
+                    AgentActivityBanner(
+                      activity: widget.connectorHealthByHost[host.id]
+                              ?.agentActivity ??
+                          AgentActivityState.idle,
+                      isOnline:
+                          widget.connectorHealthByHost.containsKey(host.id) ||
+                              host.isOnline,
+                      onTap: widget.connectorService == null
+                          ? null
+                          : () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => AiChatScreen(
+                                    initialHost: host,
+                                    availableHosts: widget.hosts,
+                                    storage: widget.storage,
+                                    connectorService: widget.connectorService!,
+                                    notificationService:
+                                        widget.notificationService,
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                  ],
                 ],
               ),
             ),

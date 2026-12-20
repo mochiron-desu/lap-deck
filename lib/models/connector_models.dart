@@ -15,6 +15,66 @@ enum ConnectorPeerConnectionState {
       };
 }
 
+/// Live Antigravity agent execution state reported by /api/health.
+class AgentActivityState {
+  final bool isWorking;
+  final String phase; // idle, thinking, reading, searching, editing, writing, running_command, responding, tool
+  final String label;
+  final String? currentTool;
+  final String? source; // telegram, lapdeck, cli
+  final String? promptPreview;
+  final String? conversationId;
+  final double? startedAt;
+  final int elapsedSeconds;
+
+  const AgentActivityState({
+    this.isWorking = false,
+    this.phase = 'idle',
+    this.label = 'Idle',
+    this.currentTool,
+    this.source,
+    this.promptPreview,
+    this.conversationId,
+    this.startedAt,
+    this.elapsedSeconds = 0,
+  });
+
+  static const AgentActivityState idle = AgentActivityState();
+
+  factory AgentActivityState.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return AgentActivityState.idle;
+    final working = json['is_working'] == true;
+    return AgentActivityState(
+      isWorking: working,
+      phase: json['phase']?.toString() ?? (working ? 'thinking' : 'idle'),
+      label: json['label']?.toString() ?? (working ? 'Working...' : 'Idle'),
+      currentTool: json['current_tool']?.toString(),
+      source: json['source']?.toString(),
+      promptPreview: json['prompt_preview']?.toString(),
+      conversationId: json['conversation_id']?.toString(),
+      startedAt: (json['started_at'] as num?)?.toDouble(),
+      elapsedSeconds: (json['elapsed_seconds'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  String get elapsedHuman {
+    if (elapsedSeconds <= 0) return '';
+    if (elapsedSeconds < 60) return '${elapsedSeconds}s';
+    final mins = elapsedSeconds ~/ 60;
+    final secs = elapsedSeconds % 60;
+    if (mins < 60) return '${mins}m ${secs}s';
+    final hrs = mins ~/ 60;
+    return '${hrs}h ${mins % 60}m';
+  }
+
+  String get sourceLabel => switch ((source ?? '').toLowerCase()) {
+        'telegram' => 'Telegram',
+        'lapdeck' => 'LapDeck',
+        'cli' => 'CLI',
+        _ => '',
+      };
+}
+
 /// Represents system health and runtime metadata returned by /api/health.
 class ConnectorHealthData {
   final bool ok;
@@ -43,6 +103,7 @@ class ConnectorHealthData {
   final String? conversationId;
   final String? workspace;
   final String? activeNode;
+  final AgentActivityState agentActivity;
   final bool userStopped;
   final Map<String, bool> peerUserStopped;
   final List<Map<String, dynamic>> configuredNodes;
@@ -78,6 +139,7 @@ class ConnectorHealthData {
     this.conversationId,
     this.workspace,
     this.activeNode,
+    this.agentActivity = AgentActivityState.idle,
     this.userStopped = false,
     this.peerUserStopped = const {},
     this.configuredNodes = const [],
@@ -139,6 +201,11 @@ class ConnectorHealthData {
       conversationId: json['conversation_id']?.toString(),
       workspace: json['workspace']?.toString(),
       activeNode: json['active_node']?.toString(),
+      agentActivity: json['agent_activity'] is Map
+          ? AgentActivityState.fromJson(
+              Map<String, dynamic>.from(json['agent_activity'] as Map),
+            )
+          : AgentActivityState.idle,
       userStopped: json['user_stopped'] == true,
       peerUserStopped: stoppedMap,
       configuredNodes: nodesList,
@@ -672,6 +739,224 @@ class AiSessionSummary {
           (json['count'] as num?)?.toInt() ??
           1,
     );
+  }
+}
+
+/// Individual quota limit bucket (e.g. Weekly or 5-Hour limit) from GET /api/usage.
+class QuotaBucket {
+  final String id;
+  final String name;
+  final String description;
+  final String window; // 'weekly' | '5h'
+  final double remainingFraction;
+  final double remainingPct;
+  final DateTime? resetTimeUtc;
+  final bool disabled;
+
+  const QuotaBucket({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.window,
+    required this.remainingFraction,
+    required this.remainingPct,
+    this.resetTimeUtc,
+    this.disabled = false,
+  });
+
+  factory QuotaBucket.fromJson(Map<String, dynamic> json) {
+    final frac = ((json['remaining_fraction'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, 1.0);
+    final pct = (json['remaining_pct'] as num?)?.toDouble() ?? (frac * 100.0);
+    DateTime? parsedReset;
+    final rawReset = json['reset_time']?.toString();
+    if (rawReset != null && rawReset.isNotEmpty) {
+      parsedReset = DateTime.tryParse(rawReset)?.toUtc();
+    }
+    return QuotaBucket(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      window: json['window']?.toString() ?? '',
+      remainingFraction: frac,
+      remainingPct: pct,
+      resetTimeUtc: parsedReset,
+      disabled: json['disabled'] == true,
+    );
+  }
+
+  bool get isFiveHour => window.toLowerCase() == '5h';
+  bool get isWeekly => window.toLowerCase() == 'weekly';
+  bool get isDepleted => !disabled && remainingFraction <= 0.001;
+
+  String get shortWindowLabel => isFiveHour
+      ? '5-Hour Limit'
+      : (isWeekly ? 'Weekly Limit' : name);
+
+  Duration? timeUntilReset([DateTime? now]) {
+    if (resetTimeUtc == null) return null;
+    final ref = (now ?? DateTime.now()).toUtc();
+    final diff = resetTimeUtc!.difference(ref);
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  String formatCountdown([DateTime? now]) {
+    final diff = timeUntilReset(now);
+    if (diff == null) return 'N/A';
+    if (diff == Duration.zero) return 'Refreshing now';
+    final days = diff.inDays;
+    final hours = diff.inHours % 24;
+    final mins = diff.inMinutes % 60;
+    if (days > 0) return '${days}d ${hours}h';
+    if (hours > 0) return '${hours}h ${mins}m';
+    return '${mins}m';
+  }
+}
+
+/// Group of models sharing quota buckets (e.g. Gemini Models, Claude and GPT models).
+class QuotaGroup {
+  final String name;
+  final String description;
+  final List<String> models;
+  final List<QuotaBucket> buckets;
+
+  const QuotaGroup({
+    required this.name,
+    required this.description,
+    this.models = const [],
+    this.buckets = const [],
+  });
+
+  factory QuotaGroup.fromJson(Map<String, dynamic> json) {
+    final modelsList = <String>[];
+    if (json['models'] is List) {
+      for (final m in json['models'] as List) {
+        final s = m?.toString().trim() ?? '';
+        if (s.isNotEmpty) modelsList.add(s);
+      }
+    }
+    final bucketsList = <QuotaBucket>[];
+    if (json['buckets'] is List) {
+      for (final b in json['buckets'] as List) {
+        if (b is Map) {
+          bucketsList.add(QuotaBucket.fromJson(Map<String, dynamic>.from(b)));
+        }
+      }
+    }
+    return QuotaGroup(
+      name: json['name']?.toString() ?? 'Models',
+      description: json['description']?.toString() ?? '',
+      models: modelsList,
+      buckets: bucketsList,
+    );
+  }
+}
+
+/// Optional plan & prompt/flow credit enrichment from LanguageServer.
+class QuotaPlanMeta {
+  final String? name;
+  final String? email;
+  final String? planName;
+  final String? tier;
+  final int availablePromptCredits;
+  final int availableFlowCredits;
+  final int monthlyPromptCredits;
+  final int monthlyFlowCredits;
+
+  const QuotaPlanMeta({
+    this.name,
+    this.email,
+    this.planName,
+    this.tier,
+    this.availablePromptCredits = 0,
+    this.availableFlowCredits = 0,
+    this.monthlyPromptCredits = 0,
+    this.monthlyFlowCredits = 0,
+  });
+
+  factory QuotaPlanMeta.fromJson(Map<String, dynamic> json) {
+    return QuotaPlanMeta(
+      name: json['name']?.toString(),
+      email: json['email']?.toString(),
+      planName: json['plan_name']?.toString(),
+      tier: json['tier']?.toString(),
+      availablePromptCredits:
+          (json['available_prompt_credits'] as num?)?.toInt() ?? 0,
+      availableFlowCredits:
+          (json['available_flow_credits'] as num?)?.toInt() ?? 0,
+      monthlyPromptCredits:
+          (json['monthly_prompt_credits'] as num?)?.toInt() ?? 0,
+      monthlyFlowCredits:
+          (json['monthly_flow_credits'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Full quota usage payload returned by GET /api/usage.
+class QuotaUsageData {
+  final bool ok;
+  final String source;
+  final DateTime fetchedAt;
+  final bool cached;
+  final String description;
+  final List<QuotaGroup> groups;
+  final QuotaPlanMeta? plan;
+  final String? error;
+
+  const QuotaUsageData({
+    required this.ok,
+    this.source = 'agy_cli',
+    required this.fetchedAt,
+    this.cached = false,
+    this.description = '',
+    this.groups = const [],
+    this.plan,
+    this.error,
+  });
+
+  factory QuotaUsageData.fromJson(Map<String, dynamic> json) {
+    final groupsList = <QuotaGroup>[];
+    if (json['groups'] is List) {
+      for (final g in json['groups'] as List) {
+        if (g is Map) {
+          groupsList.add(QuotaGroup.fromJson(Map<String, dynamic>.from(g)));
+        }
+      }
+    }
+    final rawTs = (json['fetched_at'] as num?)?.toDouble();
+    final fetched = rawTs != null
+        ? DateTime.fromMillisecondsSinceEpoch((rawTs * 1000).round())
+        : DateTime.now();
+
+    return QuotaUsageData(
+      ok: json['ok'] == true,
+      source: json['source']?.toString() ?? 'agy_cli',
+      fetchedAt: fetched,
+      cached: json['cached'] == true,
+      description: json['description']?.toString() ?? '',
+      groups: groupsList,
+      plan: json['plan'] is Map
+          ? QuotaPlanMeta.fromJson(
+              Map<String, dynamic>.from(json['plan'] as Map),
+            )
+          : null,
+      error: json['error']?.toString(),
+    );
+  }
+
+  /// Returns the most urgent active bucket (lowest remaining fraction) for Home glance view.
+  ({QuotaGroup group, QuotaBucket bucket})? get mostUrgentBucket {
+    ({QuotaGroup group, QuotaBucket bucket})? best;
+    for (final g in groups) {
+      for (final b in g.buckets) {
+        if (b.disabled) continue;
+        if (best == null ||
+            b.remainingFraction < best.bucket.remainingFraction) {
+          best = (group: g, bucket: b);
+        }
+      }
+    }
+    return best;
   }
 }
 
