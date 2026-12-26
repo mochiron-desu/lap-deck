@@ -36,6 +36,7 @@ class _SettingsTabState extends State<SettingsTab> {
   int _timeoutSeconds = 4;
   String _connectorToken = '';
   String _githubToken = '';
+  bool _liveBiometric = false;
 
   late NotificationSettings _notifSettings;
   bool _osNotifGranted = false;
@@ -73,6 +74,7 @@ class _SettingsTabState extends State<SettingsTab> {
         _connectorToken = token;
         _githubToken = ghToken;
         _osNotifGranted = granted;
+        _liveBiometric = widget.storage.liveBiometric;
       });
     }
   }
@@ -241,13 +243,13 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   Future<void> _editConnectorTokenDialog() async {
-    final controller = TextEditingController(text: _connectorToken);
-    final updated = await showDialog<String>(
+    final controller = TextEditingController();
+    final payload = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: DeckColors.surfaceElevated,
         title: const Text(
-          'Connector API Secret',
+          'Pair LapDeck',
           style: TextStyle(color: DeckColors.primaryText, fontSize: 16),
         ),
         content: Column(
@@ -255,35 +257,26 @@ class _SettingsTabState extends State<SettingsTab> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Pre-shared secret used for authenticated calls to telegram-antigravity-connector (PEER_SECRET) on port 8765.',
+              'Run scripts/pair_lapdeck.py --rotate --out ~/.config/lap-deck/pairing.json on the connector laptop, then paste the JSON file content here. It contains this device secret (stored in Android Keystore) plus the connector host and watcher certificate fingerprint.',
               style: TextStyle(color: DeckColors.secondaryText, fontSize: 12),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
+              maxLines: 6,
               style: const TextStyle(
-                fontSize: 13,
+                fontSize: 12,
                 fontFamily: 'monospace',
                 color: DeckColors.primaryText,
               ),
               decoration: InputDecoration(
-                labelText: 'X-Peer-Token / Secret',
+                labelText: 'Pairing payload JSON',
                 labelStyle: const TextStyle(color: DeckColors.mutedText),
                 filled: true,
                 fillColor: DeckColors.surfaceSecondary,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () {
-                controller.text = StorageService.defaultConnectorSecret;
-              },
-              child: const Text(
-                'Reset to Default Secret',
-                style: TextStyle(fontSize: 12, color: DeckColors.primaryAccent),
               ),
             ),
           ],
@@ -302,19 +295,23 @@ class _SettingsTabState extends State<SettingsTab> {
               foregroundColor: Colors.black,
             ),
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Save'),
+            child: const Text('Import'),
           ),
         ],
       ),
     );
 
-    if (updated != null && updated.isNotEmpty) {
-      await widget.storage.saveConnectorToken(updated);
+    if (payload != null && payload.isNotEmpty) {
+      final imported = await widget.storage.importPairingPayload(payload);
       await _loadTokensAndPermissions();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Connector token updated'),
+          SnackBar(
+            content: Text(
+              imported == null
+                  ? 'Invalid pairing payload: expected lap-deck JSON from pair_lapdeck.py'
+                  : 'LapDeck paired with connector ${imported['connector_host'] ?? ''}',
+            ),
             backgroundColor: DeckColors.surfaceElevated,
           ),
         );
@@ -441,7 +438,7 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'Pre-Shared Secret (PEER_SECRET)',
+                        'LapDeck Device Identity (HMAC)',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                               fontWeight: FontWeight.w600,
                               color: DeckColors.primaryText,
@@ -451,7 +448,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Header token passed as X-Peer-Token to the Telegram Antigravity Connector API daemon on port 8765.',
+                    'Requests are signed with this device secret (X-Device-Id, X-Device-Timestamp, X-Device-Signature) over Tailscale only. There is no hardcoded fallback secret.',
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
@@ -466,7 +463,7 @@ class _SettingsTabState extends State<SettingsTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Active Token',
+                            'Device Secret',
                             style: TextStyle(
                               fontSize: 11,
                               color: DeckColors.mutedText,
@@ -505,7 +502,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                   ..showSnackBar(
                                     const SnackBar(
                                       content: Text(
-                                        'Connector PEER_SECRET copied to clipboard',
+                                        'LapDeck device secret copied to clipboard',
                                       ),
                                       duration: Duration(milliseconds: 1400),
                                     ),
@@ -528,6 +525,31 @@ class _SettingsTabState extends State<SettingsTab> {
                     ],
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: DeckColors.surfaceSecondary,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: DeckColors.borderSubtle, width: 1),
+              ),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Require device unlock for live camera',
+                  style: TextStyle(color: DeckColors.primaryText, fontSize: 13),
+                ),
+                subtitle: const Text(
+                  'Biometric or screen lock confirmation before viewing. Off by default for quick desk checks.',
+                  style: TextStyle(color: DeckColors.secondaryText, fontSize: 11),
+                ),
+                value: _liveBiometric,
+                onChanged: (value) async {
+                  await widget.storage.setLiveBiometric(value);
+                  if (mounted) setState(() => _liveBiometric = value);
+                },
               ),
             ),
             const SizedBox(height: 24),

@@ -863,19 +863,43 @@ fi
       final confirmedArmed = bundle?.lapdog.isAwayArmed ??
           res.output.toUpperCase().contains('ARMED');
 
+      // Ask the connector (single authoritative unified Away Mode owner) to
+      // sync the-thing and the workstation when this host runs a connector.
+      Map<String, dynamic>? unified;
+      if (widget.connectorService != null && target.supportsConnectorAgent) {
+        final unifiedRes = await widget.connectorService!.setUnifiedAway(
+          target,
+          armed: enableAway,
+          source: 'lap-deck',
+          reason: opName,
+          secret: secret,
+        );
+        final state = unifiedRes['state'];
+        if (state is Map) {
+          unified = Map<String, dynamic>.from(state);
+        }
+      }
+      final unifiedStatus = unified?['status']?.toString();
+      final unifiedSync =
+          unified == null || unified['fully_synchronized'] == true;
+      final unifiedNote = unified == null
+          ? ''
+          : ' Unified Away: ${unifiedStatus ?? 'unknown'}${unifiedSync ? '' : ' (partially synchronized or device disconnected)'}.';
+
       if (mounted) {
         setState(() {
+          final localOk = confirmedArmed == enableAway;
           _operationFeedback = OperationFeedback(
             id: opId,
             operationName: opName,
             targetHostId: target.id,
             targetHostName: target.name,
-            state: confirmedArmed == enableAway
+            state: localOk && unifiedSync
                 ? OperationLifecycleState.successful
                 : OperationLifecycleState.resultUnknown,
-            summary: confirmedArmed == enableAway
-                ? 'Confirmed on ${target.name}: Lapdog is now in ${confirmedArmed ? "Away Armed" : "Home"} mode.'
-                : 'Command completed on ${target.name}, but Lapdog reported mode: ${confirmedArmed ? "Away Armed" : "Home"}.',
+            summary: localOk
+                ? 'Confirmed on ${target.name}: Lapdog is now in ${confirmedArmed ? "Away Armed" : "Home"} mode.$unifiedNote'
+                : 'Command completed on ${target.name}, but Lapdog reported mode: ${confirmedArmed ? "Away Armed" : "Home"}.$unifiedNote',
             timestamp: DateTime.now(),
           );
         });

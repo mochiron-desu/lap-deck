@@ -13,10 +13,17 @@ class StorageService {
   static const String _keyGithubToken = 'lapdeck_github_pat';
   static const String _secKeyPrefix = 'lapdeck_cred_';
   static const String _secConnectorTokenPrefix = 'lapdeck_connector_token_';
-  static const String _keyGlobalConnectorToken = 'lapdeck_global_connector_token';
+  static const String _secDeviceSecret = 'lapdeck_device_secret';
+  static const String _keyConnectorHost = 'lapdeck_connector_host';
+  static const String _keyThingHost = 'lapdeck_thing_host';
+  static const String _keyThingPort = 'lapdeck_thing_port';
+  static const String _keyThingCertFp = 'lapdeck_thing_cert_fp';
+  static const String _keyLiveBiometric = 'lapdeck_live_biometric';
 
-  /// Pre-shared secret matching telegram-antigravity-connector PEER_SECRET
-  static const String defaultConnectorSecret = 'c9a6c340f06ed1536fc3ff6e822df3e7';
+  /// Fixed mesh identity for this device. The matching per-device HMAC secret is
+  /// provisioned by telegram-antigravity-connector/scripts/pair_lapdeck.py and
+  /// stored only in Android Keystore (flutter_secure_storage).
+  static const String deviceId = 'lap-deck';
 
   /// Optional compile-time seeded SSH private key (`--dart-define=LAPDECK_DEFAULT_SSH_KEY=...`).
   /// Supports raw PEM or base64-encoded PEM (to avoid CLI argument splitting on newlines).
@@ -64,10 +71,6 @@ class StorageService {
           await saveHostCredential(host.id, key);
         }
       }
-    }
-    final savedToken = await _secureStorage.read(key: _keyGlobalConnectorToken);
-    if (savedToken == null || savedToken.isEmpty) {
-      await saveConnectorToken(defaultConnectorSecret);
     }
   }
 
@@ -143,24 +146,63 @@ class StorageService {
     return null;
   }
 
-  /// Securely saves Telegram Antigravity Connector token (per host or globally).
+  /// Saves this device's HMAC secret (kept for legacy call sites).
   Future<void> saveConnectorToken(String token, [String? hostId]) async {
-    if (hostId != null && hostId.isNotEmpty) {
-      await _secureStorage.write(key: '$_secConnectorTokenPrefix$hostId', value: token);
-    } else {
-      await _secureStorage.write(key: _keyGlobalConnectorToken, value: token);
-    }
+    await _secureStorage.write(key: _secDeviceSecret, value: token.trim());
   }
 
-  /// Retrieves securely saved connector token, falling back to global token or default secret.
+  /// Returns this device's HMAC secret. Empty when not paired.
   Future<String> getConnectorToken([String? hostId]) async {
     if (hostId != null && hostId.isNotEmpty) {
       final hostToken = await _secureStorage.read(key: '$_secConnectorTokenPrefix$hostId');
       if (hostToken != null && hostToken.isNotEmpty) return hostToken;
     }
-    final globalToken = await _secureStorage.read(key: _keyGlobalConnectorToken);
-    if (globalToken != null && globalToken.isNotEmpty) return globalToken;
-    return defaultConnectorSecret;
+    final secret = await _secureStorage.read(key: _secDeviceSecret);
+    return secret ?? '';
+  }
+
+  Future<bool> get isPaired async => (await getConnectorToken()).isNotEmpty;
+
+  /// Imports the JSON payload produced by scripts/pair_lapdeck.py.
+  /// Returns the parsed payload on success, or null when invalid.
+  Future<Map<String, dynamic>?> importPairingPayload(String rawJson) async {
+    try {
+      final decoded = json.decode(rawJson.trim());
+      if (decoded is! Map) return null;
+      final map = Map<String, dynamic>.from(decoded);
+      if ((map['device_id']?.toString() ?? '') != deviceId) return null;
+      final secret = map['device_secret']?.toString().trim() ?? '';
+      if (secret.isEmpty) return null;
+      await _secureStorage.write(key: _secDeviceSecret, value: secret);
+      final connectorHost = map['connector_host']?.toString().trim() ?? '';
+      final thingHost = (map['thing_host']?.toString().trim().isNotEmpty ?? false)
+          ? map['thing_host'].toString().trim()
+          : connectorHost;
+      final thingPort = int.tryParse('${map['thing_port'] ?? 27193}') ?? 27193;
+      final fp = (map['thing_cert_fp']?.toString() ?? '')
+          .toUpperCase()
+          .replaceAll(RegExp('[^0-9A-F]'), '');
+      await _prefs.setString(_keyConnectorHost, connectorHost);
+      await _prefs.setString(_keyThingHost, thingHost);
+      await _prefs.setInt(_keyThingPort, thingPort);
+      await _prefs.setString(_keyThingCertFp, fp);
+      return map;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String get connectorHost => _prefs.getString(_keyConnectorHost) ?? '';
+  String get thingHost =>
+      _prefs.getString(_keyThingHost) ?? _prefs.getString(_keyConnectorHost) ?? '';
+  int get thingPort => _prefs.getInt(_keyThingPort) ?? 27193;
+  String get thingCertFp => _prefs.getString(_keyThingCertFp) ?? '';
+  bool get liveBiometric => _prefs.getBool(_keyLiveBiometric) ?? false;
+  Future<void> setLiveBiometric(bool enabled) =>
+      _prefs.setBool(_keyLiveBiometric, enabled);
+
+  Future<void> clearDeviceSecret() async {
+    await _secureStorage.delete(key: _secDeviceSecret);
   }
 
   /// Deletes credential on host removal.

@@ -27,6 +27,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingCredentialResult: MethodChannel.Result? = null
+    private val REQ_DEVICE_CREDENTIAL = 4201
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -60,6 +62,33 @@ class MainActivity : FlutterActivity() {
                     val body = call.argument<String>("body") ?: ""
                     val shown = showNativeNotification(id, channelId, title, body)
                     result.success(shown)
+                }
+                "setSecure" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    if (enabled) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    result.success(true)
+                }
+                "confirmDeviceCredential" -> {
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+                    if (!km.isDeviceSecure) {
+                        result.success(false)
+                    } else {
+                        val intent = km.createConfirmDeviceCredentialIntent(
+                            call.argument<String>("title") ?: "Unlock live camera",
+                            call.argument<String>("description") ?: "Confirm it is you"
+                        )
+                        if (intent == null) {
+                            result.success(false)
+                        } else {
+                            pendingCredentialResult = result
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_DEVICE_CREDENTIAL)
+                        }
+                    }
                 }
                 "canInstallPackages" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -99,6 +128,15 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_DEVICE_CREDENTIAL) {
+            pendingCredentialResult?.success(resultCode == android.app.Activity.RESULT_OK)
+            pendingCredentialResult = null
         }
     }
 

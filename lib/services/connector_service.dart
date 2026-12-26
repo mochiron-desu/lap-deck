@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import '../models/host_target.dart';
 import '../models/connector_models.dart';
 import 'app_logger.dart';
@@ -24,26 +25,27 @@ class ConnectorService {
     String? secret,
     Duration timeout = const Duration(seconds: 6),
   }) async {
+    // Control plane runs over Tailscale only; never fall back to plaintext LAN.
     final candidateIps = <String>[];
     if (host.tailscaleIp.isNotEmpty) {
       candidateIps.add(host.tailscaleIp);
     }
-    if (host.directIp != null &&
-        host.directIp!.isNotEmpty &&
-        !candidateIps.contains(host.directIp!)) {
-      candidateIps.add(host.directIp!);
-    }
     if (candidateIps.isEmpty) {
-      candidateIps.add('127.0.0.1');
+      lastErrorDetail = 'Host ${host.name} has no Tailscale address';
+      return null;
+    }
+    if (secret == null || secret.isEmpty) {
+      lastErrorDetail = 'LapDeck is not paired with a device secret';
+      return null;
     }
 
-    final maskedSecret = (secret != null && secret.length > 4)
-        ? '...${secret.substring(secret.length - 4)}'
-        : (secret != null && secret.isNotEmpty ? '***' : 'none');
+    final bodyBytes = (body != null && (method == 'POST' || method == 'PUT'))
+        ? utf8.encode(jsonEncode(body))
+        : const <int>[];
 
     AppLogger.debug(
       'ConnectorService',
-      '[$method] $path target=${host.name} candidates=$candidateIps token=$maskedSecret',
+      '[$method] $path target=${host.name} candidates=$candidateIps device=$_deviceId',
     );
 
     for (final ip in candidateIps) {
@@ -60,14 +62,11 @@ class ConnectorService {
         );
         final req = await _httpClient.openUrl(method, uri).timeout(timeout);
         req.headers.set('Content-Type', 'application/json; charset=utf-8');
-        if (secret != null && secret.isNotEmpty) {
-          req.headers.set('X-Peer-Token', secret);
-        }
+        _applySignedHeaders(req.headers, secret, bodyBytes);
 
-        if (body != null && (method == 'POST' || method == 'PUT')) {
-          final payload = utf8.encode(jsonEncode(body));
-          req.headers.contentLength = payload.length;
-          req.add(payload);
+        if (bodyBytes.isNotEmpty) {
+          req.headers.contentLength = bodyBytes.length;
+          req.add(bodyBytes);
         }
 
         final resp = await req.close().timeout(timeout);
@@ -125,6 +124,59 @@ class ConnectorService {
       'All candidates failed for ${host.name} $path. Last error: $lastErrorDetail',
     );
     return null;
+  }
+
+  static const String _deviceId = 'lap-deck';
+
+  /// Adds per-device HMAC headers: signature over device_id, unix seconds, body SHA-256.
+  static void _applySignedHeaders(
+    HttpHeaders headers,
+    String secret,
+    List<int> bodyBytes,
+  ) {
+    final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final digest = sha256.convert(bodyBytes).toString();
+    final message = '$_deviceId\n$ts\n$digest';
+    final signature = Hmac(sha256, utf8.encode(secret))
+        .convert(utf8.encode(message))
+        .toString();
+    headers.set('X-Device-Id', _deviceId);
+    headers.set('X-Device-Timestamp', '$ts');
+    headers.set('X-Device-Signature', signature);
+  }
+
+  /// Request a single-use camera stream ticket from the connector (audited).
+  Future<Map<String, dynamic>> requestStreamTicket(
+    HostTarget host, {
+    required String sessionId,
+    String? secret,
+  }) async {
+    final res = await _request(
+      host: host,
+      path: '/api/events/stream/request',
+      method: 'POST',
+      body: {'session_id': sessionId, 'target': 'the-thing'},
+      secret: secret,
+      timeout: const Duration(seconds: 6),
+    );
+    return res ?? {'ok': false, 'error': lastErrorDetail ?? 'Connector unreachable'};
+  }
+
+  /// Incremental foreground feed: events, incidents, away state and watcher heartbeat.
+  Future<Map<String, dynamic>> fetchUpdates(
+    HostTarget host, {
+    required double since,
+    String? secret,
+  }) async {
+    final res = await _request(
+      host: host,
+      path: '/api/events/updates',
+      method: 'GET',
+      queryParams: {'since': since.toStringAsFixed(3)},
+      secret: secret,
+      timeout: const Duration(seconds: 5),
+    );
+    return res ?? {'ok': false, 'error': lastErrorDetail ?? 'Connector unreachable'};
   }
 
   /// Fetch live system health, vitals, role, and git commit details for a single host.
@@ -873,6 +925,54 @@ class ConnectorService {
         {'ok': false, 'error': lastErrorDetail ?? 'Git sync timed out'};
   }
 
+  /// Fetch the authoritative Unified Away Mode state owned by the connector.
+  Future<Map<String, dynamic>?> fetchUnifiedAway(
+    HostTarget host, {
+    String? secret,
+  }) async {
+    final res = await _request(
+      host: host,
+      path: '/api/events/away/state',
+      method: 'GET',
+      secret: secret,
+      timeout: const Duration(seconds: 5),
+    );
+    final state = res?['state'];
+    if (state is Map) {
+      return Map<String, dynamic>.from(state);
+    }
+    return null;
+  }
+
+  /// Ask the connector (single authoritative Away Mode owner) to arm or disarm
+  /// Unified Away Mode. The connector then syncs the-thing and the workstation.
+  Future<Map<String, dynamic>> setUnifiedAway(
+    HostTarget host, {
+    required bool armed,
+    required String source,
+    String? reason,
+    String? secret,
+  }) async {
+    final res = await _request(
+      host: host,
+      path: '/api/events/away/set',
+      method: 'POST',
+      body: {
+        'armed': armed,
+        'source': source,
+        'reason': reason ?? '',
+        'manual': true,
+      },
+      secret: secret,
+      timeout: const Duration(seconds: 12),
+    );
+    return res ??
+        {
+          'ok': false,
+          'error': lastErrorDetail ?? 'Connector unreachable; unified Away not updated',
+        };
+  }
+
   /// Dynamically execute any discovered API endpoint.
   Future<Map<String, dynamic>> executeDynamicApi(
     HostTarget host, {
@@ -915,13 +1015,14 @@ class ConnectorService {
     if (host.tailscaleIp.isNotEmpty) {
       candidateIps.add(host.tailscaleIp);
     }
-    if (host.directIp != null &&
-        host.directIp!.isNotEmpty &&
-        !candidateIps.contains(host.directIp!)) {
-      candidateIps.add(host.directIp!);
-    }
-    if (candidateIps.isEmpty) {
-      candidateIps.add('127.0.0.1');
+    if (candidateIps.isEmpty || secret == null || secret.isEmpty) {
+      yield AiStreamEvent(
+        event: 'final',
+        ok: false,
+        status: 'error',
+        error: 'Host unreachable or LapDeck is not paired',
+      );
+      return;
     }
 
     final payloadMap = <String, dynamic>{
@@ -941,11 +1042,8 @@ class ConnectorService {
             .openUrl('POST', uri)
             .timeout(const Duration(seconds: 6));
         req.headers.set('Content-Type', 'application/json; charset=utf-8');
-        if (secret != null && secret.isNotEmpty) {
-          req.headers.set('X-Peer-Token', secret);
-        }
-
         final payloadBytes = utf8.encode(jsonEncode(payloadMap));
+        _applySignedHeaders(req.headers, secret, payloadBytes);
         req.headers.contentLength = payloadBytes.length;
         req.add(payloadBytes);
 

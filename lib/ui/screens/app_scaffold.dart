@@ -14,6 +14,7 @@ import '../../services/app_logger.dart';
 import 'home_tab.dart';
 import 'devices_tab.dart';
 import 'connector_tab.dart';
+import 'live_camera_screen.dart';
 import 'settings_tab.dart';
 
 class AppScaffold extends StatefulWidget {
@@ -557,6 +558,12 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               sshService: widget.sshService,
               hosts: _hosts,
             ),
+            // Tab 4: Live camera
+            LiveTab(
+              hosts: _hosts,
+              storage: widget.storage,
+              connectorService: widget.connectorService,
+            ),
           ],
         ),
         bottomNavigationBar: NavigationBar(
@@ -583,6 +590,11 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               icon: Icon(Icons.settings_outlined),
               selectedIcon: Icon(Icons.settings),
               label: 'Settings',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.videocam_outlined),
+              selectedIcon: Icon(Icons.videocam),
+              label: 'Live',
             ),
           ],
         ),
