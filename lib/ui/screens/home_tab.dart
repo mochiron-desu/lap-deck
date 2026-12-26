@@ -1344,7 +1344,7 @@ fi
           const SizedBox(width: 8),
           InkWell(
             borderRadius: BorderRadius.circular(4),
-            onTap: () => widget.onNavigateTab(3),
+            onTap: () => widget.onNavigateTab(4),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(

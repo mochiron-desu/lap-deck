@@ -151,7 +151,7 @@ class CameraStreamService {
 
   Future<void> stop() async {
     try {
-      _socket?.add(utf8.encode(jsonEncode({'cmd': 'stop'})));
+      _socket?.add(jsonEncode({'cmd': 'stop'}));
     } catch (_) {}
     await close();
   }

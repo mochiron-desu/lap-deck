@@ -52,27 +52,57 @@ class LiveTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   ...eligible.map(
-                    (host) => Card(
-                      color: DeckColors.surfaceSecondary,
-                      child: ListTile(
-                        leading: const Icon(Icons.videocam_outlined, color: DeckColors.primaryAccent),
-                        title: Text(host.name, style: const TextStyle(color: DeckColors.primaryText)),
-                        subtitle: Text(
-                          'Watcher: the-thing · via ${host.tailscaleIp}',
-                          style: const TextStyle(color: DeckColors.mutedText, fontSize: 12),
-                        ),
-                        trailing: FilledButton(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => LiveCameraScreen(
-                                host: host,
-                                storage: storage,
-                                connectorService: connectorService,
-                              ),
+                    (host) => Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: DeckColors.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: DeckColors.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.videocam_outlined, color: DeckColors.primaryAccent),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  host.name,
+                                  style: const TextStyle(
+                                    color: DeckColors.primaryText,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Watcher: the-thing',
+                                  style: const TextStyle(color: DeckColors.mutedText, fontSize: 12),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  host.tailscaleIp,
+                                  style: const TextStyle(color: DeckColors.mutedText, fontSize: 12),
+                                ),
+                              ],
                             ),
                           ),
-                          child: const Text('Live'),
-                        ),
+                          const SizedBox(width: 12),
+                          FilledButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => LiveCameraScreen(
+                                  host: host,
+                                  storage: storage,
+                                  connectorService: connectorService,
+                                ),
+                              ),
+                            ),
+                            child: const Text('Live'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -366,34 +396,46 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                 ),
               ),
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
-              child: Row(
+              left: 16,
+              right: 16,
+              bottom: 16,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Text(
-                      _statusLine ?? 'Pinned WSS · RAM-only frames · auto-stop 180s',
-                      style: const TextStyle(color: DeckColors.secondaryText, fontSize: 11),
-                    ),
+                  Text(
+                    _statusLine ?? 'Pinned WSS · RAM-only frames · auto-stop 180s',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: DeckColors.secondaryText, fontSize: 12),
                   ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-                    onPressed: () async {
-                      final navigator = Navigator.of(context);
-                      await _stop();
-                      if (mounted) navigator.pop();
-                    },
-                    child: const Text('Stop'),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.redAccent,
+                          minimumSize: const Size(112, 44),
+                        ),
+                        onPressed: () async {
+                          final navigator = Navigator.of(context);
+                          await _stop();
+                          if (mounted) navigator.pop();
+                        },
+                        child: const Text('Stop'),
+                      ),
+                      if (_error != null || _ended) ...[
+                        const SizedBox(width: 16),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(112, 44),
+                          ),
+                          onPressed: _start,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ],
                   ),
-                  if (_error != null || _ended) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: _start,
-                      child: const Text('Retry'),
-                    ),
-                  ],
                 ],
               ),
             ),

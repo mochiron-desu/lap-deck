@@ -437,12 +437,14 @@ class _SettingsTabState extends State<SettingsTab> {
                         color: DeckColors.primaryAccent,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'LapDeck Device Identity (HMAC)',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: DeckColors.primaryText,
-                            ),
+                      Expanded(
+                        child: Text(
+                          'LapDeck Device Identity (HMAC)',
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: DeckColors.primaryText,
+                              ),
+                        ),
                       ),
                     ],
                   ),
@@ -457,30 +459,34 @@ class _SettingsTabState extends State<SettingsTab> {
                   const SizedBox(height: 12),
                   const Divider(color: DeckColors.borderSubtle, height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Device Secret',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: DeckColors.mutedText,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Device Secret',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: DeckColors.mutedText,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            maskedToken,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: DeckColors.primaryText,
+                            const SizedBox(height: 2),
+                            Text(
+                              maskedToken,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: DeckColors.primaryText,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -575,14 +581,16 @@ class _SettingsTabState extends State<SettingsTab> {
                         color: DeckColors.informational,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Persistent App Logging',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: DeckColors.primaryText,
-                            ),
+                      Expanded(
+                        child: Text(
+                          'Persistent App Logging',
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: DeckColors.primaryText,
+                              ),
+                        ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       ValueListenableBuilder<int>(
                         valueListenable: AppLogger.instance.logCounter,
                         builder: (ctx, count, _) {
@@ -681,6 +689,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Icon(
                         Icons.security,
@@ -688,14 +697,16 @@ class _SettingsTabState extends State<SettingsTab> {
                         color: DeckColors.healthy,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Android Keystore active',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: DeckColors.primaryText,
-                            ),
+                      Expanded(
+                        child: Text(
+                          'Android Keystore active',
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: DeckColors.primaryText,
+                              ),
+                        ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -727,7 +738,6 @@ class _SettingsTabState extends State<SettingsTab> {
                   const SizedBox(height: 12),
                   const Divider(color: DeckColors.borderSubtle, height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text(
                         'Registered Identity',
@@ -736,12 +746,17 @@ class _SettingsTabState extends State<SettingsTab> {
                           color: DeckColors.mutedText,
                         ),
                       ),
-                      Text(
-                        'qwerky2003hush@gmail.com',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: DeckColors.primaryText,
-                            ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'qwerky2003hush@gmail.com',
+                          textAlign: TextAlign.end,
+                          softWrap: true,
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: DeckColors.primaryText,
+                              ),
+                        ),
                       ),
                     ],
                   ),
@@ -944,15 +959,19 @@ class _SettingsTabState extends State<SettingsTab> {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        'LATEST GIT COMMIT (${_otaInfo!.shortLatestSha})',
-                        style: GoogleFonts.jetBrainsMono(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: DeckColors.primaryAccent,
+                      Expanded(
+                        child: Text(
+                          'LATEST GIT COMMIT (${_otaInfo!.shortLatestSha})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.jetBrainsMono(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: DeckColors.primaryAccent,
+                          ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       if (_otaInfo!.formattedApkSize.isNotEmpty)
                         Text(
                           _otaInfo!.formattedApkSize,
@@ -1288,8 +1307,10 @@ class _SettingsTabState extends State<SettingsTab> {
           const Divider(color: DeckColors.borderSubtle, height: 1),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 if (!_osNotifGranted)
                   TextButton.icon(

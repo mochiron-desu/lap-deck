@@ -550,19 +550,19 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
                 if (mounted) setState(() => _quotaUsage = u);
               },
             ),
-            // Tab 3: Settings
+            // Tab 3: Live camera
+            LiveTab(
+              hosts: _hosts,
+              storage: widget.storage,
+              connectorService: widget.connectorService,
+            ),
+            // Tab 4: Settings
             SettingsTab(
               storage: widget.storage,
               notificationService: widget.notificationService,
               otaUpdateService: widget.otaUpdateService,
               sshService: widget.sshService,
               hosts: _hosts,
-            ),
-            // Tab 4: Live camera
-            LiveTab(
-              hosts: _hosts,
-              storage: widget.storage,
-              connectorService: widget.connectorService,
             ),
           ],
         ),
@@ -587,14 +587,14 @@ class _AppScaffoldState extends State<AppScaffold> with WidgetsBindingObserver {
               label: 'Connector',
             ),
             NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Settings',
-            ),
-            NavigationDestination(
               icon: Icon(Icons.videocam_outlined),
               selectedIcon: Icon(Icons.videocam),
               label: 'Live',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings',
             ),
           ],
         ),

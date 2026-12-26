@@ -1563,10 +1563,13 @@ class _ConnectorTabState extends State<ConnectorTab> {
     required Color valueColor,
   }) {
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.jetBrainsMono(
             fontSize: 10,
             fontWeight: FontWeight.w700,
@@ -1577,6 +1580,8 @@ class _ConnectorTabState extends State<ConnectorTab> {
         const SizedBox(height: 4),
         Text(
           value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.jetBrainsMono(
             fontSize: 20,
             fontWeight: FontWeight.w700,
@@ -1593,6 +1598,7 @@ class _ConnectorTabState extends State<ConnectorTab> {
             color: DeckColors.secondaryText,
           ),
         ),
+        const SizedBox(height: 2),
       ],
     );
   }
