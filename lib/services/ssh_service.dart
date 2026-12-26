@@ -330,6 +330,16 @@ class SshService {
     }
   }
 
+  /// Tell the remote PTY the current terminal window size in character cells.
+  void resizeShell(int width, int height) {
+    final session = _activeShellSession;
+    if (session == null || !isConnected) return;
+    if (width < 1 || height < 1) return;
+    try {
+      session.resizeTerminal(width, height);
+    } catch (_) {}
+  }
+
   /// Close only the interactive shell session without killing background telemetry clients.
   Future<void> disconnectShell() async {
     await _stdoutSub?.cancel();

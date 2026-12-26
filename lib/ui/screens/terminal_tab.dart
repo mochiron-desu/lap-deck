@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:xterm/xterm.dart';
 import '../../theme/deck_theme.dart';
 import '../../models/host_target.dart';
 import '../../services/storage_service.dart';
@@ -27,8 +28,33 @@ class TerminalTab extends StatefulWidget {
 }
 
 class _TerminalTabState extends State<TerminalTab> {
+  static const TerminalTheme _deckTerminalTheme = TerminalTheme(
+    cursor: DeckColors.terminalText,
+    selection: Color(0x5547AFC5),
+    foreground: DeckColors.terminalText,
+    background: DeckColors.background,
+    black: Color(0xFF11151B),
+    white: Color(0xFFD8DEE9),
+    red: Color(0xFFE16C70),
+    green: Color(0xFF36B58E),
+    yellow: Color(0xFFE5B45D),
+    blue: Color(0xFF47AFC5),
+    magenta: Color(0xFFC58AF9),
+    cyan: Color(0xFF6FD3E0),
+    brightBlack: Color(0xFF8490A3),
+    brightRed: Color(0xFFFF7B85),
+    brightGreen: Color(0xFF4ADE80),
+    brightYellow: Color(0xFFFFD479),
+    brightBlue: Color(0xFF7BD4E8),
+    brightMagenta: Color(0xFFD8A8FF),
+    brightCyan: Color(0xFF8FE6F2),
+    brightWhite: Color(0xFFF1F3F5),
+    searchHitBackground: Color(0xFF3D4A5C),
+    searchHitBackgroundCurrent: DeckColors.primaryAccent,
+    searchHitForeground: DeckColors.background,
+  );
+
   final TextEditingController _inputController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
   bool _isCtrlActive = false;
   int _historyIndex = -1;
 
@@ -42,22 +68,12 @@ class _TerminalTabState extends State<TerminalTab> {
   void dispose() {
     widget.controller.removeListener(_onTerminalOutput);
     _inputController.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
   void _onTerminalOutput() {
     if (mounted) {
       setState(() {});
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 60),
-            curve: Curves.easeOut,
-          );
-        }
-      });
     }
   }
 
@@ -559,24 +575,23 @@ class _TerminalTabState extends State<TerminalTab> {
             ),
           ),
 
-        // Terminal Output Screen
+        // Terminal Output Screen (rendered by the xterm emulator)
         Expanded(
           child: Container(
             width: double.infinity,
             color: DeckColors.background,
-            padding: const EdgeInsets.all(12),
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              child: SelectableText(
-                widget.controller.buffer.isEmpty
-                    ? '// Terminal connected to ${host?.name ?? "host"}. Ready.\r\n'
-                    : widget.controller.buffer,
-                style: GoogleFonts.jetBrainsMono(
-                  fontSize: widget.controller.fontSize,
-                  color: DeckColors.terminalText,
-                  height: 1.35,
-                ),
+            child: TerminalView(
+              widget.controller.terminal,
+              theme: _deckTerminalTheme,
+              textStyle: TerminalStyle(
+                fontFamily: GoogleFonts.jetBrainsMono().fontFamily ?? 'monospace',
+                fontSize: widget.controller.fontSize,
+                height: 1.35,
               ),
+              padding: const EdgeInsets.all(12),
+              autofocus: true,
+              deleteDetection: true,
+              keyboardType: TextInputType.text,
             ),
           ),
         ),

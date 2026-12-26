@@ -1,23 +1,36 @@
 import 'package:flutter/foundation.dart';
+import 'package:xterm/xterm.dart';
 import '../models/host_target.dart';
 import 'ssh_service.dart';
 
 class TerminalSessionController extends ChangeNotifier {
   final SshService _sshService;
 
-  TerminalSessionController(this._sshService);
+  /// Terminal emulator state that parses ANSI/VT escape sequences from the PTY.
+  final Terminal terminal;
+
+  TerminalSessionController(this._sshService)
+      : terminal = Terminal(maxLines: 2000) {
+    terminal.onOutput = (data) {
+      if (_isConnected) {
+        _sshService.sendShellInput(data);
+      }
+    };
+    terminal.onResize = (width, height, _, __) {
+      _sshService.resizeShell(width, height);
+    };
+  }
 
   bool _isConnecting = false;
   bool _isConnected = false;
   HostTarget? _connectedHost;
-  String _buffer = '';
   double _fontSize = 12.0;
   final List<String> _history = [];
 
   bool get isConnecting => _isConnecting;
   bool get isConnected => _isConnected;
   HostTarget? get connectedHost => _connectedHost;
-  String get buffer => _buffer;
+  String get buffer => terminal.buffer.getText();
   double get fontSize => _fontSize;
   List<String> get history => List.unmodifiable(_history);
 
@@ -33,15 +46,12 @@ class TerminalSessionController extends ChangeNotifier {
   }
 
   void appendOutput(String text) {
-    _buffer += text;
-    if (_buffer.length > 40000) {
-      _buffer = _buffer.substring(_buffer.length - 30000);
-    }
+    terminal.write(text);
     notifyListeners();
   }
 
   void clearBuffer() {
-    _buffer = '';
+    terminal.write('\x1b[2J\x1b[3J\x1b[H');
     notifyListeners();
   }
 
@@ -70,6 +80,8 @@ class TerminalSessionController extends ChangeNotifier {
       host: host,
       password: host.authMethod == AuthMethod.password ? secret : null,
       privateKeyPem: host.authMethod == AuthMethod.privateKey ? secret : null,
+      width: terminal.viewWidth,
+      height: terminal.viewHeight,
       onOutput: (chunk) {
         appendOutput(chunk);
       },
