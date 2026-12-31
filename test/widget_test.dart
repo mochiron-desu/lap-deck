@@ -8,7 +8,10 @@ import 'package:lap_deck/models/remote_file_item.dart';
 import 'package:lap_deck/models/vitals_data.dart';
 import 'package:lap_deck/models/connector_models.dart';
 import 'package:lap_deck/services/app_logger.dart';
+import 'package:lap_deck/services/camera_stream_service.dart';
 import 'package:lap_deck/services/notification_service.dart';
+import 'dart:convert';
+import 'dart:typed_data';
 
 void main() {
   test('HostTarget default hosts do not hardcode online or stale latency', () {
@@ -510,5 +513,97 @@ flutter build apk
     expect(find.byType(MarkdownBody), findsOneWidget);
     expect(find.textContaining('Action Plan'), findsOneWidget);
     expect(find.textContaining('Step 1: Check git branch'), findsOneWidget);
+  });
+
+  test('CameraStreamService parses numbered live face metadata and FaceTimings formats ranges', () {
+    final headerMap = {
+      'w': 640,
+      'h': 480,
+      'ts': 1700000100.0,
+      'fps': 9,
+      'faces': [
+        {
+          'i': 1,
+          'b': [0.1, 0.15, 0.35, 0.55],
+          'fid': 'f-1',
+          'tid': 't-1',
+          'pid': 'p-3e2961',
+          'n': 'Anuj',
+          'c': 'known',
+          's': 0.78,
+        },
+        {
+          'i': 2,
+          'b': [0.55, 0.2, 0.8, 0.6],
+          'fid': 'f-2',
+          'tid': 't-2',
+        },
+      ],
+    };
+    final headerBytes = utf8.encode(jsonEncode(headerMap));
+    final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
+    final buf = BytesBuilder();
+    final prefix = ByteData(8)
+      ..setUint8(0, 1)
+      ..setUint8(1, 0)
+      ..setUint16(2, headerBytes.length)
+      ..setUint32(4, 42);
+    buf.add(prefix.buffer.asUint8List());
+    buf.add(headerBytes);
+    buf.add(jpegBytes);
+
+    final frame = CameraStreamService.parseBinaryFrame(buf.toBytes());
+    expect(frame, isNotNull);
+    expect(frame!.seq, 42);
+    expect(frame.faces.length, 2);
+    expect(frame.faces[0].index, 1);
+    expect(frame.faces[0].displayName, 'Anuj');
+    expect(frame.faces[0].isClassified, isTrue);
+    expect(frame.faces[1].index, 2);
+    expect(frame.faces[1].displayName, 'Unknown');
+    expect(frame.faces[1].canCategorize, isTrue);
+
+    final viewport = FaceTimings.computeContainViewport(
+      maxWidth: 400,
+      maxHeight: 400,
+      frameWidth: 640,
+      frameHeight: 480,
+    );
+    expect(viewport.width, closeTo(400, 0.01));
+    expect(viewport.height, closeTo(300, 0.01));
+    expect(viewport.top, closeTo(50, 0.01));
+
+    final dir = FaceDirectorySnapshot.fromEnvelope({
+      'type': 'face_directory',
+      'watcher_online': true,
+      'directory': {
+        'updated_at_ts': 1700000100,
+        'profiles': [
+          {
+            'id': 'p-3e2961',
+            'name': 'Anuj',
+            'category': 'known',
+            'variant_count': 3,
+            'seen_count': 5,
+            'created_at_ts': 1700000000,
+            'last_seen_ts': 1700000090,
+          },
+        ],
+        'recent': [
+          {
+            'track_id': 't-2',
+            'frame_id': 'f-2',
+            'first_seen_ts': 1700000070,
+            'last_seen_ts': 1700000094,
+            'duration_sec': 24,
+            'can_classify': true,
+          },
+        ],
+      },
+    });
+    expect(dir.watcherOnline, isTrue);
+    expect(dir.profiles.first.name, 'Anuj');
+    expect(dir.recent.first.durationSec, 24);
+    expect(FaceTimings.formatDuration(24), '24s in view');
   });
 }
