@@ -540,6 +540,14 @@ flutter build apk
           'b': [0.55, 0.2, 0.8, 0.6],
           'fid': 'f-2',
           'tid': 't-2',
+          'cs': true,
+        },
+        {
+          'i': 3,
+          'b': [0.82, 0.3, 0.9, 0.42],
+          'fid': 'f-3',
+          'tid': 't-3',
+          'cs': false,
         },
       ],
     };
@@ -558,13 +566,18 @@ flutter build apk
     final frame = CameraStreamService.parseBinaryFrame(buf.toBytes());
     expect(frame, isNotNull);
     expect(frame!.seq, 42);
-    expect(frame.faces.length, 2);
+    expect(frame.faces.length, 3);
     expect(frame.faces[0].index, 1);
     expect(frame.faces[0].displayName, 'Anuj');
     expect(frame.faces[0].isClassified, isTrue);
+    expect(frame.faces[0].canCategorize, isTrue);
     expect(frame.faces[1].index, 2);
     expect(frame.faces[1].displayName, 'Unknown');
     expect(frame.faces[1].canCategorize, isTrue);
+    // Low-landmark unknown face (cs=false) must NOT be offered as categorizable
+    expect(frame.faces[2].index, 3);
+    expect(frame.faces[2].canSaveTemplate, isFalse);
+    expect(frame.faces[2].canCategorize, isFalse);
 
     final viewport = FaceTimings.computeContainViewport(
       maxWidth: 400,

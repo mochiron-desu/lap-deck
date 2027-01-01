@@ -26,6 +26,7 @@ class StreamFaceBox {
   final String? category;
   final double similarity;
   final bool isBodyOnly;
+  final bool canSaveTemplate;
 
   const StreamFaceBox({
     required this.index,
@@ -40,15 +41,14 @@ class StreamFaceBox {
     this.category,
     this.similarity = -1,
     this.isBodyOnly = false,
+    this.canSaveTemplate = false,
   });
 
   bool get isClassified => category != null && category!.isNotEmpty;
 
   bool get canCategorize =>
       !isBodyOnly &&
-      ((frameId != null && frameId!.isNotEmpty) ||
-          (trackId != null && trackId!.isNotEmpty) ||
-          (profileId != null && profileId!.isNotEmpty));
+      (canSaveTemplate || (profileId != null && profileId!.isNotEmpty));
 
   String get displayName {
     final clean = name?.trim() ?? '';
@@ -89,6 +89,7 @@ class StreamFaceBox {
       category: nonBlank(json['c']),
       similarity: (num.tryParse('${json['s'] ?? -1}') ?? -1).toDouble(),
       isBodyOnly: json['body'] == true,
+      canSaveTemplate: json['cs'] == true,
     );
   }
 }

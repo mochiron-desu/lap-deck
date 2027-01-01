@@ -641,6 +641,7 @@ class _LiveTabState extends State<LiveTab> {
                 currentName: item.name,
                 currentCategory: item.category,
                 similarity: item.similarity,
+                canSaveSample: item.canClassify,
                 thumbBytes: item.thumbBytes,
                 timingSubtitle: FaceTimings.formatSightingLine(item),
               ),
@@ -1094,15 +1095,8 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
   }
 
   void _onTapLiveFace(StreamFaceBox box) {
+    if (!box.canCategorize) return;
     HapticFeedback.lightImpact();
-    if (box.isBodyOnly && !box.canCategorize) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Face is not clearly visible yet. Wait for the person to turn toward camera.'),
-        ),
-      );
-      return;
-    }
     final sighting = _sightingForLiveFace(box);
     _showCategorizeSheet(
       context: context,
@@ -1115,6 +1109,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
       currentName: box.name ?? sighting?.name,
       currentCategory: box.category ?? sighting?.category,
       similarity: box.similarity,
+      canSaveSample: box.canSaveTemplate || (sighting?.canClassify ?? false),
       thumbBytes: _thumbForLiveFace(box),
       timingSubtitle: sighting != null
           ? FaceTimings.formatSightingLine(sighting)
@@ -1203,10 +1198,12 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                           return _LiveFacePill(
                             box: box,
                             accent: accent,
-                            onTap: () {
-                              Navigator.of(sheetCtx).pop();
-                              _onTapLiveFace(box);
-                            },
+                            onTap: box.canCategorize
+                                ? () {
+                                    Navigator.of(sheetCtx).pop();
+                                    _onTapLiveFace(box);
+                                  }
+                                : null,
                           );
                         }).toList(),
                       ),
@@ -1246,6 +1243,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                               currentName: item.name,
                               currentCategory: item.category,
                               similarity: item.similarity,
+                              canSaveSample: item.canClassify,
                               thumbBytes: item.thumbBytes,
                               timingSubtitle: FaceTimings.formatSightingLine(item),
                             );
@@ -1327,7 +1325,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                             child: _LiveFacePill(
                               box: box,
                               accent: accent,
-                              onTap: () => _onTapLiveFace(box),
+                              onTap: box.canCategorize ? () => _onTapLiveFace(box) : null,
                             ),
                           );
                         }).toList(),
@@ -1474,8 +1472,8 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                 filterQuality: FilterQuality.low,
               ),
             ),
-            // Interactive tap targets aligned with each numbered face box on the video.
-            for (final box in frame.faces)
+            // Interactive tap targets only on faces with enough landmark detail (or matched profiles).
+            for (final box in frame.faces.where((b) => b.canCategorize))
               _buildFaceHitTarget(box, viewport, constraints.biggest),
           ],
         );
@@ -1519,7 +1517,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
 class _LiveFacePill extends StatelessWidget {
   final StreamFaceBox box;
   final Color accent;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _LiveFacePill({
     required this.box,
@@ -1529,20 +1527,30 @@ class _LiveFacePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final actionHint = box.isClassified ? _categoryLabel(box.category) : 'Categorize';
+    final actionable = box.canCategorize && onTap != null;
+    final effectiveAccent = actionable ? accent : DeckColors.mutedText;
+    final actionHint = box.isClassified
+        ? _categoryLabel(box.category)
+        : (box.canSaveTemplate
+            ? 'Categorize'
+            : (box.isBodyOnly ? 'PERSON' : 'LOW DETAIL'));
     return Material(
       color: DeckColors.surfaceElevated,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
+        onTap: actionable ? onTap : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: accent.withValues(alpha: 0.75)),
+              border: Border.all(
+                color: actionable
+                    ? effectiveAccent.withValues(alpha: 0.75)
+                    : DeckColors.borderSubtle,
+              ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1550,7 +1558,7 @@ class _LiveFacePill extends StatelessWidget {
                 Text(
                   '#${box.index}',
                   style: GoogleFonts.jetBrainsMono(
-                    color: accent,
+                    color: effectiveAccent,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1558,8 +1566,8 @@ class _LiveFacePill extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   box.displayName,
-                  style: const TextStyle(
-                    color: DeckColors.primaryText,
+                  style: TextStyle(
+                    color: actionable ? DeckColors.primaryText : DeckColors.secondaryText,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1568,13 +1576,13 @@ class _LiveFacePill extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
+                    color: effectiveAccent.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     actionHint,
                     style: GoogleFonts.jetBrainsMono(
-                      color: accent,
+                      color: effectiveAccent,
                       fontSize: 10,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1655,7 +1663,7 @@ class _RecentSightingCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (!sighting.isClassified)
+          if (!sighting.isClassified && sighting.canClassify)
             FilledButton.tonal(
               style: FilledButton.styleFrom(
                 backgroundColor: DeckColors.surfaceHighlight,
@@ -1671,6 +1679,23 @@ class _RecentSightingCard extends StatelessWidget {
               child: const Text(
                 'Categorize',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            )
+          else if (!sighting.isClassified)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: DeckColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: DeckColors.borderSubtle),
+              ),
+              child: Text(
+                'Low detail',
+                style: GoogleFonts.jetBrainsMono(
+                  color: DeckColors.mutedText,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             )
           else
@@ -1864,9 +1889,14 @@ Future<void> _showCategorizeSheet({
   String? currentName,
   String? currentCategory,
   double similarity = -1,
+  bool canSaveSample = true,
   Uint8List? thumbBytes,
   String? timingSubtitle,
 }) async {
+  final hasExistingProfile = profileId != null && profileId.isNotEmpty;
+  if (!canSaveSample && !hasExistingProfile) {
+    return;
+  }
   final nonOwnerProfiles = profiles.where((p) => !p.isOwner).toList();
   final nameController = TextEditingController(
     text: (currentName != null && currentCategory != 'owner') ? currentName : '',
@@ -1898,11 +1928,10 @@ Future<void> _showCategorizeSheet({
             final typedName = (explicitName ?? nameController.text).trim();
 
             FaceActionResult res;
-            if ((frameId == null || frameId.isEmpty) &&
-                profileId != null &&
-                profileId.isNotEmpty &&
+            final updateProfileOnly =
+                (!canSaveSample || frameId == null || frameId.isEmpty) && hasExistingProfile;
+            if (updateProfileOnly &&
                 (action == 'trusted' || action == 'known' || action == 'watch')) {
-              // No pending frame in memory, update the existing profile's category & optional name.
               res = await onSendAction(
                 action: 'reclassify',
                 profileId: profileId,
@@ -1915,6 +1944,12 @@ Future<void> _showCategorizeSheet({
                   name: typedName,
                 );
               }
+            } else if (updateProfileOnly && action == 'approve' && profileId != 'owner') {
+              res = await onSendAction(
+                action: 'merge',
+                profileId: profileId,
+                targetProfileId: 'owner',
+              );
             } else {
               res = await onSendAction(
                 action: action,
@@ -2089,7 +2124,7 @@ Future<void> _showCategorizeSheet({
                       ),
                     ],
                   ),
-                  if (nonOwnerProfiles.isNotEmpty) ...[
+                  if (canSaveSample && nonOwnerProfiles.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     const Text(
                       'ADD SAMPLE TO EXISTING PERSON',
