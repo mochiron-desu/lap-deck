@@ -53,7 +53,8 @@ Use the exact paths below when navigating or modifying the repository. Do not in
   - `lib/models/command_action.dart`: Action definitions (`CommandAction`) used by the legacy v1 quick action pad and unit tests.
 - `lib/services/`
   - `lib/services/ssh_service.dart`: All network probing (`isLocalTailscaleActive`, `checkReachability`), pooled SSH command execution (`executeCommand`, `_cmdClientPool`), interactive PTY streaming (`startInteractiveShell`, `sendShellInput`, `disconnectShell`), and telemetry parsing (`fetchTelemetryBundle`).
-  - `lib/services/storage_service.dart`: `SharedPreferences` and `FlutterSecureStorage` wrapper for host configurations, active host ID, and per-host secrets.
+  - `lib/services/storage_service.dart`: `SharedPreferences` and `FlutterSecureStorage` wrapper for host configurations, active host ID, direct watcher address resolution (`resolveDirectWatcherCandidates`), and per-host secrets.
+  - `lib/services/camera_stream_service.dart`: Pinned-TLS + HMAC-authenticated `CameraStreamService` (`connectDirect` to Pixel 7a `/stream` with Tailscale -> LAN failover, plus relay fallback) and `FaceDirectoryService` (`/faces` recent face sightings, timings, and categorization).
   - `lib/services/terminal_session_controller.dart`: `ChangeNotifier` managing the persistent interactive PTY session, output buffer, command history, and terminal font size.
 - `lib/theme/`
   - `lib/theme/deck_theme.dart`: `DeckColors` design tokens and `DeckTheme.darkTheme` Material 3 theme definition.
@@ -64,6 +65,7 @@ Use the exact paths below when navigating or modifying the repository. Do not in
   - `lib/ui/screens/connector_tab.dart`: Telegram Antigravity Connector operations screen (Tab 2) hosting mesh overview, peer node management, audit logs, and embedded AI Console.
   - `lib/ui/screens/ai_chat_screen.dart`: Rich conversational AI interface for interacting with Antigravity instances on connected peers, featuring formatted model badges (`_formatModelDisplay`), workspace selector, and mobile-optimized Markdown rendering.
   - `lib/ui/screens/terminal_tab.dart`: Interactive PTY terminal screen with landing connection card, target mismatch safety banner, `SelectableText` terminal viewport, hardware modifier keybar, and command input bar.
+  - `lib/ui/screens/live_camera_screen.dart`: Direct watcher camera screen (`LiveTab` and `LiveCameraScreen`) streaming RAM-only frames and face sightings/timings directly from Pixel 7a over pinned TLS without requiring the laptop online.
   - `lib/ui/screens/settings_tab.dart`: Application settings, Git hotfix updater, and keystore status screen (Tab 3).
   - `lib/ui/screens/device_detail_screen.dart`: Per-device deep inspection screen pushed from `HomeTab` or `DevicesTab`, with clean AppBar title clearance (actions limited to `Refresh Telemetry` and `Configure Node`), composing `_buildOverviewCard`, `VitalsCard`, `LapdogCard`, `QuickControlsCard`, and `ProcessManagerCard`.
   - `lib/ui/screens/host_config_dialog.dart`: Modal dialog for enrolling a new peer node or editing/deleting an existing `HostTarget` and its Keystore secret.

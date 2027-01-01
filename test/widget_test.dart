@@ -10,6 +10,9 @@ import 'package:lap_deck/models/connector_models.dart';
 import 'package:lap_deck/services/app_logger.dart';
 import 'package:lap_deck/services/camera_stream_service.dart';
 import 'package:lap_deck/services/notification_service.dart';
+import 'package:lap_deck/services/storage_service.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -605,5 +608,30 @@ flutter build apk
     expect(dir.profiles.first.name, 'Anuj');
     expect(dir.recent.first.durationSec, 24);
     expect(FaceTimings.formatDuration(24), '24s in view');
+  });
+
+  test('Direct watcher candidate resolution targets Pixel 7a Tailscale and LAN without laptop', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = StorageService(prefs, const FlutterSecureStorage());
+
+    final candidates = storage.resolveDirectWatcherCandidates(HostTarget.defaultHosts);
+    expect(candidates, ['100.67.64.17', '192.168.29.145']);
+    expect(candidates.contains('100.118.7.117'), isFalse);
+
+    await storage.setDirectWatcherHost('100.67.64.99');
+    final overridden = storage.resolveDirectWatcherCandidates(HostTarget.defaultHosts);
+    expect(overridden.first, '100.67.64.99');
+    expect(overridden.contains('100.67.64.17'), isTrue);
+
+    final handshake = FaceDirectoryService.buildAuthHandshake(
+      secret: 'test-secret',
+      timestampSec: 1700000123,
+      nonce: 'fixed-nonce',
+    );
+    expect(handshake['cmd'], 'auth_device');
+    expect(handshake['device_id'], 'lap-deck');
+    expect(handshake['ts'], 1700000123);
+    expect((handshake['sig'] as String).length, 64);
   });
 }

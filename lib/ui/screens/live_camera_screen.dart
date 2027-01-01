@@ -135,7 +135,14 @@ class _LiveTabState extends State<LiveTab> {
     super.dispose();
   }
 
-  HostTarget? get _primaryHost {
+  HostTarget _resolveWatcherPhoneHost() {
+    for (final h in widget.hosts) {
+      if (h.os == HostOs.android) return h;
+    }
+    return HostTarget.defaultHosts.firstWhere((h) => h.os == HostOs.android);
+  }
+
+  HostTarget? _resolveFallbackRelayLaptop() {
     for (final h in widget.hosts) {
       if (h.supportsConnectorAgent) return h;
     }
@@ -143,19 +150,22 @@ class _LiveTabState extends State<LiveTab> {
   }
 
   Future<void> _connectDirectory({bool forceReconnect = false}) async {
-    final host = _primaryHost;
-    if (host == null) return;
     if (!forceReconnect && _faceDir.isConnected) {
       _faceDir.requestFaces();
       return;
     }
-    final thingHost = widget.storage.thingHost.isNotEmpty
-        ? widget.storage.thingHost
-        : host.tailscaleIp;
+    final watcherHost = _resolveWatcherPhoneHost();
+    final directCandidates = widget.storage.resolveDirectWatcherCandidates(widget.hosts);
+    final relayFallback = widget.storage.thingHost;
     final certFp = widget.storage.thingCertFp;
-    final secret = await widget.storage.getConnectorToken(host.id);
+    var secret = await widget.storage.getConnectorToken(watcherHost.id);
+    if (secret.isEmpty) {
+      secret = await widget.storage.getConnectorToken();
+    }
     if (!mounted) return;
-    if (thingHost.isEmpty || certFp.length != 64 || secret.isEmpty) {
+    if ((directCandidates.isEmpty && relayFallback.isEmpty) ||
+        certFp.length != 64 ||
+        secret.isEmpty) {
       setState(() {
         _isPaired = false;
         _connectingDir = false;
@@ -168,16 +178,21 @@ class _LiveTabState extends State<LiveTab> {
       _dirError = null;
     });
     try {
-      await _faceDir.connect(
-        host: thingHost,
+      await _faceDir.connectWithFailover(
+        directHosts: directCandidates,
+        fallbackRelayHost: relayFallback,
         port: widget.storage.thingPort,
         certFp: certFp,
         secret: secret,
       );
     } catch (e) {
-      AppLogger.warning('LiveTab', 'Face directory connect failed: $e');
+      AppLogger.warning('LiveTab', 'Direct face directory connect failed: $e');
       if (mounted) {
-        setState(() => _dirError = 'Watcher daemon unreachable (${e.runtimeType})');
+        final shownTargets = directCandidates.take(2).join(' / ');
+        setState(
+          () => _dirError =
+              'Could not reach ${watcherHost.name} directly ($shownTargets:${widget.storage.thingPort})',
+        );
       }
     } finally {
       if (mounted) setState(() => _connectingDir = false);
@@ -207,12 +222,14 @@ class _LiveTabState extends State<LiveTab> {
     );
   }
 
-  Future<void> _openLiveStream(HostTarget host) async {
+  Future<void> _openLiveStream(HostTarget watcherPhone) async {
     HapticFeedback.lightImpact();
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => LiveCameraScreen(
-          host: host,
+          host: watcherPhone,
+          allHosts: widget.hosts,
+          fallbackRelayHost: _resolveFallbackRelayLaptop(),
           storage: widget.storage,
           connectorService: widget.connectorService,
         ),
@@ -220,6 +237,64 @@ class _LiveTabState extends State<LiveTab> {
     );
     if (mounted) {
       _connectDirectory();
+    }
+  }
+
+  Future<void> _editDirectWatcherAddressDialog(HostTarget watcherPhone) async {
+    HapticFeedback.lightImpact();
+    final controller = TextEditingController(text: widget.storage.directWatcherHost);
+    final defaults = [
+      if (watcherPhone.tailscaleIp.isNotEmpty) watcherPhone.tailscaleIp,
+      if ((watcherPhone.directIp ?? '').isNotEmpty) watcherPhone.directIp!,
+    ].join(' / ');
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DeckColors.surfaceElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: DeckColors.borderMedium),
+        ),
+        title: const Text('Direct Pixel 7a Address'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Leave blank to connect automatically to ${watcherPhone.name} ($defaults) on port ${widget.storage.thingPort} with no laptop required.',
+              style: const TextStyle(color: DeckColors.secondaryText, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              decoration: InputDecoration(
+                labelText: 'Optional override IP (e.g. ${watcherPhone.tailscaleIp})',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: DeckColors.primaryAccent,
+              foregroundColor: DeckColors.background,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved != null) {
+      await widget.storage.setDirectWatcherHost(saved);
+      if (mounted) {
+        await _connectDirectory(forceReconnect: true);
+      }
     }
   }
 
@@ -248,94 +323,98 @@ class _LiveTabState extends State<LiveTab> {
 
   @override
   Widget build(BuildContext context) {
-    final eligible = widget.hosts.where((h) => h.supportsConnectorAgent).toList();
+    final watcherPhone = _resolveWatcherPhoneHost();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Live & Faces'),
         backgroundColor: DeckColors.background,
         elevation: 0,
         actions: [
-          if (eligible.isNotEmpty)
-            IconButton(
-              tooltip: 'Refresh face sightings',
-              onPressed: _connectingDir
-                  ? null
-                  : () {
-                      HapticFeedback.lightImpact();
-                      _connectDirectory(forceReconnect: !_faceDir.isConnected);
-                    },
-              icon: _connectingDir
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: DeckColors.primaryAccent,
-                      ),
-                    )
-                  : const Icon(Icons.refresh_rounded, color: DeckColors.secondaryText),
-            ),
+          IconButton(
+            tooltip: 'Direct watcher address',
+            onPressed: () => _editDirectWatcherAddressDialog(watcherPhone),
+            icon: const Icon(Icons.settings_ethernet_rounded, color: DeckColors.secondaryText),
+          ),
+          IconButton(
+            tooltip: 'Refresh face sightings',
+            onPressed: _connectingDir
+                ? null
+                : () {
+                    HapticFeedback.lightImpact();
+                    _connectDirectory(forceReconnect: true);
+                  },
+            icon: _connectingDir
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: DeckColors.primaryAccent,
+                    ),
+                  )
+                : const Icon(Icons.refresh_rounded, color: DeckColors.secondaryText),
+          ),
         ],
       ),
       body: SafeArea(
-        child: eligible.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'No connector-capable workstation host is configured yet.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: DeckColors.secondaryText),
+        child: RefreshIndicator(
+          color: DeckColors.primaryAccent,
+          backgroundColor: DeckColors.surfaceElevated,
+          onRefresh: () => _connectDirectory(forceReconnect: true),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            children: [
+              _buildDirectWatcherCard(watcherPhone),
+              const SizedBox(height: 16),
+              if (!_isPaired)
+                _buildInfoBanner(
+                  icon: Icons.link_off_rounded,
+                  accent: DeckColors.warning,
+                  title: 'Pair LapDeck to connect directly to ${watcherPhone.name}',
+                  subtitle:
+                      'Import the pairing payload in Settings once to authenticate direct pinned-TLS live video and face categorization.',
+                )
+              else ...[
+                if (_dirError != null) ...[
+                  _buildInfoBanner(
+                    icon: Icons.portable_wifi_off_rounded,
+                    accent: DeckColors.warning,
+                    title: 'Direct watcher unreachable',
+                    subtitle: '$_dirError · Ensure The Thing is open on ${watcherPhone.name}.',
                   ),
-                ),
-              )
-            : RefreshIndicator(
-                color: DeckColors.primaryAccent,
-                backgroundColor: DeckColors.surfaceElevated,
-                onRefresh: () => _connectDirectory(forceReconnect: !_faceDir.isConnected),
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                  children: [
-                    ...eligible.map(_buildHostStreamCard),
-                    const SizedBox(height: 16),
-                    if (!_isPaired)
-                      _buildInfoBanner(
-                        icon: Icons.link_off_rounded,
-                        accent: DeckColors.warning,
-                        title: 'Pair LapDeck to sync live face sightings',
-                        subtitle:
-                            'Import the pairing payload in Settings to view recent face timings and categorize visitors remotely.',
-                      )
-                    else ...[
-                      if (_dirError != null) ...[
-                        _buildInfoBanner(
-                          icon: Icons.cloud_off_rounded,
-                          accent: DeckColors.warning,
-                          title: 'Face directory offline',
-                          subtitle: '$_dirError · Pull down to reconnect.',
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-                      _buildRecentSightingsSection(),
-                      const SizedBox(height: 20),
-                      _buildSavedFacesSection(),
-                    ],
-                  ],
-                ),
-              ),
+                  const SizedBox(height: 16),
+                ],
+                _buildRecentSightingsSection(),
+                const SizedBox(height: 20),
+                _buildSavedFacesSection(),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildHostStreamCard(HostTarget host) {
-    final watcherUp = _snapshot.watcherOnline;
+  Widget _buildDirectWatcherCard(HostTarget watcherPhone) {
+    final activeEndpoint = _faceDir.connectedHost;
+    final isDirect = _faceDir.isDirect;
+    final watcherUp = _faceDir.isConnected && (_snapshot.watcherOnline || isDirect);
     final statusColor = _faceDir.isConnected
-        ? (watcherUp ? DeckColors.healthy : DeckColors.warning)
-        : DeckColors.mutedText;
-    final statusText = !_faceDir.isConnected
-        ? (_connectingDir ? 'Connecting...' : 'Standby')
-        : (watcherUp ? 'Watcher online' : 'Watcher phone offline');
+        ? (isDirect ? DeckColors.healthy : DeckColors.informational)
+        : (_connectingDir ? DeckColors.warning : DeckColors.mutedText);
+
+    final candidateSummary = widget.storage
+        .resolveDirectWatcherCandidates(widget.hosts)
+        .take(2)
+        .join(' · ');
+    final statusText = _faceDir.isConnected
+        ? (isDirect
+            ? 'Direct · ${activeEndpoint ?? watcherPhone.tailscaleIp}'
+            : 'Relay · ${activeEndpoint ?? ''}')
+        : (_connectingDir
+            ? 'Connecting to ${watcherPhone.name}...'
+            : (watcherUp ? 'Ready' : candidateSummary));
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -351,15 +430,15 @@ class _LiveTabState extends State<LiveTab> {
           Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
                   color: DeckColors.surfaceElevated,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: DeckColors.borderSubtle),
                 ),
                 child: const Icon(
-                  Icons.videocam_outlined,
+                  Icons.smartphone_rounded,
                   color: DeckColors.primaryAccent,
                   size: 22,
                 ),
@@ -369,13 +448,39 @@ class _LiveTabState extends State<LiveTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      host.name,
-                      style: const TextStyle(
-                        color: DeckColors.primaryText,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            watcherPhone.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: DeckColors.primaryText,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: DeckColors.healthy.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: DeckColors.healthy.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            'DIRECT',
+                            style: GoogleFonts.jetBrainsMono(
+                              color: DeckColors.healthy,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Row(
@@ -391,7 +496,7 @@ class _LiveTabState extends State<LiveTab> {
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            '$statusText · ${host.tailscaleIp}',
+                            statusText,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.jetBrainsMono(
                               fontSize: 11,
@@ -409,9 +514,9 @@ class _LiveTabState extends State<LiveTab> {
                 style: FilledButton.styleFrom(
                   backgroundColor: DeckColors.primaryAccent,
                   foregroundColor: DeckColors.background,
-                  minimumSize: const Size(116, 48),
+                  minimumSize: const Size(118, 48),
                 ),
-                onPressed: () => _openLiveStream(host),
+                onPressed: () => _openLiveStream(watcherPhone),
                 icon: const Icon(Icons.play_arrow_rounded, size: 20),
                 label: const Text(
                   'Start Live',
@@ -422,7 +527,7 @@ class _LiveTabState extends State<LiveTab> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Encrypted pinned-TLS stream · RAM-only frames · tap any face in Live view to categorize on the fly.',
+            'Streams directly from Pixel 7a over pinned TLS (Tailscale + Wi-Fi failover) with zero laptop dependency. Tap any face in Live view to categorize.',
             style: TextStyle(color: DeckColors.secondaryText, fontSize: 12),
           ),
         ],
@@ -696,12 +801,16 @@ class _LiveTabState extends State<LiveTab> {
 
 class LiveCameraScreen extends StatefulWidget {
   final HostTarget host;
+  final List<HostTarget> allHosts;
+  final HostTarget? fallbackRelayHost;
   final StorageService storage;
   final ConnectorService connectorService;
 
   const LiveCameraScreen({
     super.key,
     required this.host,
+    this.allHosts = const [],
+    this.fallbackRelayHost,
     required this.storage,
     required this.connectorService,
   });
@@ -721,6 +830,8 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
   FaceDirectorySnapshot _directory = const FaceDirectorySnapshot();
   String? _error;
   String? _statusLine;
+  String? _connectedEndpoint;
+  bool _isDirectMode = true;
   bool _starting = true;
   bool _watcherOnline = false;
   double _cursor = 0;
@@ -783,11 +894,8 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
         return;
       }
     }
-    final thingHost = widget.storage.thingHost.isNotEmpty
-        ? widget.storage.thingHost
-        : widget.host.tailscaleIp;
     final certFp = widget.storage.thingCertFp;
-    if (thingHost.isEmpty || certFp.length != 64) {
+    if (certFp.length != 64) {
       if (mounted) {
         setState(() {
           _starting = false;
@@ -796,7 +904,10 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
       }
       return;
     }
-    final secret = await widget.storage.getConnectorToken(widget.host.id);
+    var secret = await widget.storage.getConnectorToken(widget.host.id);
+    if (secret.isEmpty) {
+      secret = await widget.storage.getConnectorToken();
+    }
     if (secret.isEmpty) {
       if (mounted) {
         setState(() {
@@ -806,22 +917,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
       }
       return;
     }
-    final sessionId = const Uuid().v4();
-    final ticketRes = await widget.connectorService.requestStreamTicket(
-      widget.host,
-      sessionId: sessionId,
-      secret: secret,
-    );
-    if (ticketRes['ok'] != true) {
-      if (mounted) {
-        setState(() {
-          _starting = false;
-          _error = 'Stream denied: ${ticketRes['error'] ?? 'connector unreachable'}';
-        });
-      }
-      return;
-    }
-    final ticket = ticketRes['ticket']?.toString() ?? '';
+
     _frameSub = _stream.frames.listen((frame) {
       if (mounted) setState(() => _frame = frame);
     });
@@ -836,10 +932,13 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
         });
       } else if (status == 'started') {
         _stream.requestFaces();
+        final modeTag = _isDirectMode
+            ? 'Direct ${_connectedEndpoint ?? widget.host.tailscaleIp}'
+            : 'Relay ${_connectedEndpoint ?? ''}';
         setState(() {
           _starting = false;
           _watcherOnline = true;
-          _statusLine = 'LIVE · tap any #face box or pill below to categorize';
+          _statusLine = '$modeTag · tap any #face box or pill below to categorize';
         });
       } else if (status == 'closed' && !_ended) {
         setState(() {
@@ -848,30 +947,90 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
         });
       }
     });
-    try {
-      await _stream.connect(
-        host: thingHost,
-        port: widget.storage.thingPort,
-        ticket: ticket,
-        certFp: certFp,
-      );
-      _updatesTimer = Timer.periodic(const Duration(seconds: 4), (_) => _pollUpdates(secret));
-      _pollUpdates(secret);
-    } catch (e) {
-      AppLogger.warning('LiveCamera', 'Stream connect failed: $e');
-      if (mounted) {
-        setState(() {
-          _starting = false;
-          _error = 'Could not open pinned WSS stream: ${e.runtimeType}';
-        });
+
+    // 1. Primary path: Direct pinned-TLS WebSocket to Pixel 7a (no laptop required).
+    final hostsPool = widget.allHosts.isNotEmpty ? widget.allHosts : [widget.host];
+    final directCandidates = widget.storage.resolveDirectWatcherCandidates(hostsPool);
+    if (directCandidates.isNotEmpty) {
+      try {
+        final endpoint = await _stream.connectDirect(
+          candidateHosts: directCandidates,
+          port: widget.storage.thingPort,
+          certFp: certFp,
+          secret: secret,
+        );
+        if (mounted) {
+          setState(() {
+            _connectedEndpoint = endpoint;
+            _isDirectMode = true;
+            _watcherOnline = true;
+            _statusLine = 'Connected directly to $endpoint · awaiting camera frames...';
+          });
+        }
+        return;
+      } catch (directErr) {
+        AppLogger.warning('LiveCamera', 'Direct phone stream connect failed: $directErr');
       }
+    }
+
+    // 2. Optional fallback: Connector-brokered relay ONLY if a separate laptop relay exists and is online.
+    final relayHostModel = widget.fallbackRelayHost ??
+        (widget.host.supportsConnectorAgent ? widget.host : null);
+    final relayIp = widget.storage.thingHost.isNotEmpty
+        ? widget.storage.thingHost
+        : (relayHostModel?.tailscaleIp ?? '');
+    if (relayHostModel != null &&
+        relayIp.isNotEmpty &&
+        !directCandidates.contains(relayIp)) {
+      final sessionId = const Uuid().v4();
+      final ticketRes = await widget.connectorService.requestStreamTicket(
+        relayHostModel,
+        sessionId: sessionId,
+        secret: secret,
+      );
+      if (ticketRes['ok'] == true) {
+        final ticket = ticketRes['ticket']?.toString() ?? '';
+        try {
+          await _stream.connect(
+            host: relayIp,
+            port: widget.storage.thingPort,
+            ticket: ticket,
+            certFp: certFp,
+          );
+          if (mounted) {
+            setState(() {
+              _connectedEndpoint = relayIp;
+              _isDirectMode = false;
+            });
+          }
+          _updatesTimer = Timer.periodic(
+            const Duration(seconds: 4),
+            (_) => _pollUpdates(relayHostModel, secret),
+          );
+          _pollUpdates(relayHostModel, secret);
+          return;
+        } catch (e) {
+          AppLogger.warning('LiveCamera', 'Relay stream connect failed: $e');
+        }
+      }
+    }
+
+    if (mounted) {
+      final targetsText = directCandidates.isEmpty
+          ? widget.host.tailscaleIp
+          : directCandidates.join(' or ');
+      setState(() {
+        _starting = false;
+        _error =
+            'Could not reach ${widget.host.name} directly at $targetsText (port ${widget.storage.thingPort}). Ensure The Thing is open on ${widget.host.name} and Tailscale or Wi-Fi is active.';
+      });
     }
   }
 
-  Future<void> _pollUpdates(String secret) async {
+  Future<void> _pollUpdates(HostTarget relayHost, String secret) async {
     if (!mounted || _ended) return;
     final res = await widget.connectorService.fetchUpdates(
-      widget.host,
+      relayHost,
       since: _cursor,
       secret: secret,
     );
@@ -1143,28 +1302,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
                 fit: StackFit.expand,
                 children: [
                   _buildVideoStage(),
-                  if (_frame != null || !_ended)
-                    Positioned(
-                      top: 12,
-                      left: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: DeckColors.error,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          liveFaces.isEmpty
-                              ? '● LIVE'
-                              : '● LIVE · ${liveFaces.length} ${liveFaces.length == 1 ? 'FACE' : 'FACES'}',
-                          style: GoogleFonts.jetBrainsMono(
-                            color: DeckColors.primaryText,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                    ),
+                  _buildWatcherModeBadge(liveFaces),
                 ],
               ),
             ),
@@ -1258,6 +1396,33 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
     );
   }
 
+  Widget _buildWatcherModeBadge(List<StreamFaceBox> liveFaces) {
+    if (_frame == null && _ended) return const SizedBox.shrink();
+    final modeTag = _isDirectMode ? 'DIRECT' : 'RELAY';
+    final facesTag = liveFaces.isEmpty
+        ? ''
+        : ' · ${liveFaces.length} ${liveFaces.length == 1 ? 'FACE' : 'FACES'}';
+    return Positioned(
+      top: 12,
+      left: 12,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: DeckColors.error,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          '● LIVE · $modeTag$facesTag',
+          style: GoogleFonts.jetBrainsMono(
+            color: DeckColors.primaryText,
+            fontWeight: FontWeight.w700,
+            fontSize: 11,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildVideoStage() {
     if (_frame == null) {
       if (_error != null) {
@@ -1279,7 +1444,9 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> with WidgetsBinding
             const CircularProgressIndicator(color: DeckColors.primaryAccent),
             const SizedBox(height: 12),
             Text(
-              _starting ? 'Requesting signed ticket...' : 'Waiting for frames...',
+              _starting
+                  ? 'Connecting directly to ${widget.host.name}...'
+                  : 'Waiting for camera frames...',
               style: const TextStyle(color: DeckColors.secondaryText),
             ),
           ],

@@ -473,6 +473,9 @@ class CameraStreamService with _FaceSocketCommands {
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
   StreamSubscription? _subscription;
+  Timer? _pingTimer;
+  String? _connectedHost;
+  bool _isDirectConnection = false;
 
   final _frames = StreamController<CameraFrame>.broadcast();
   final _status = StreamController<String>.broadcast();
@@ -483,6 +486,8 @@ class CameraStreamService with _FaceSocketCommands {
   Stream<String> get status => _status.stream;
 
   bool get isConnected => _socket != null;
+  String? get connectedHost => _connectedHost;
+  bool get isDirect => _isDirectConnection;
 
   @override
   WebSocket? get _activeSocket => _socket;
@@ -514,6 +519,67 @@ class CameraStreamService with _FaceSocketCommands {
     return client;
   }
 
+  /// Connects directly to the watcher phone (Pixel 7a) on `wss://<phone>:27193/stream`
+  /// using pinned TLS + HMAC device authentication, with Tailscale -> LAN failover
+  /// and zero dependency on any laptop or connector ticket broker.
+  Future<String> connectDirect({
+    required List<String> candidateHosts,
+    required int port,
+    required String certFp,
+    required String secret,
+    Duration perCandidateTimeout = const Duration(seconds: 4),
+  }) async {
+    await close();
+    final candidates = <String>[];
+    for (final raw in candidateHosts) {
+      final clean = raw.trim();
+      if (clean.isNotEmpty && !candidates.contains(clean)) {
+        candidates.add(clean);
+      }
+    }
+    if (candidates.isEmpty) {
+      throw StateError('No direct watcher phone address is configured');
+    }
+
+    Object? lastError;
+    for (final host in candidates) {
+      final client = createPinnedClient(certFp);
+      try {
+        final uri = Uri(scheme: 'wss', host: host, port: port, path: '/stream');
+        final ws = await WebSocket.connect(uri.toString(), customClient: client)
+            .timeout(perCandidateTimeout);
+        ws.add(jsonEncode(FaceDirectoryService.buildAuthHandshake(secret: secret)));
+        _httpClient = client;
+        _socket = ws;
+        _connectedHost = host;
+        _isDirectConnection = true;
+        final channel = IOWebSocketChannel(ws);
+        _channel = channel;
+        _subscription = channel.stream.listen(
+          _onData,
+          onDone: () {
+            _failPendingActions('Stream disconnected');
+            if (!_status.isClosed) _status.add('closed');
+          },
+          onError: (Object e) {
+            if (!_status.isClosed) _status.add('error:${e.runtimeType}');
+          },
+          cancelOnError: false,
+        );
+        _pingTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+          try {
+            _socket?.add(jsonEncode({'cmd': 'ping'}));
+          } catch (_) {}
+        });
+        return host;
+      } catch (e) {
+        lastError = e;
+        client.close(force: true);
+      }
+    }
+    throw lastError ?? const SocketException('Direct watcher unreachable');
+  }
+
   Future<void> connect({
     required String host,
     required int port,
@@ -533,6 +599,8 @@ class CameraStreamService with _FaceSocketCommands {
     final ws = await WebSocket.connect(uri.toString(), customClient: client)
         .timeout(const Duration(seconds: 10));
     _socket = ws;
+    _connectedHost = host;
+    _isDirectConnection = false;
     final channel = IOWebSocketChannel(ws);
     _channel = channel;
     _subscription = channel.stream.listen(
@@ -624,6 +692,10 @@ class CameraStreamService with _FaceSocketCommands {
   }
 
   Future<void> close() async {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _connectedHost = null;
+    _isDirectConnection = false;
     _failPendingActions('Stream closed');
     await _subscription?.cancel();
     _subscription = null;
@@ -655,11 +727,16 @@ class FaceDirectoryService with _FaceSocketCommands {
   WebSocket? _socket;
   IOWebSocketChannel? _channel;
   StreamSubscription? _subscription;
+  Timer? _pingTimer;
+  String? _connectedHost;
+  bool _isDirectConnection = false;
 
   final _errors = StreamController<String?>.broadcast();
   Stream<String?> get errors => _errors.stream;
 
   bool get isConnected => _socket != null;
+  String? get connectedHost => _connectedHost;
+  bool get isDirect => _isDirectConnection;
 
   @override
   WebSocket? get _activeSocket => _socket;
@@ -686,52 +763,116 @@ class FaceDirectoryService with _FaceSocketCommands {
     };
   }
 
+  /// Connects directly to Pixel 7a's `/faces` endpoint (Tailscale first, LAN second),
+  /// falling back to `fallbackRelayHost` only when all direct phone endpoints fail.
+  Future<String> connectWithFailover({
+    required List<String> directHosts,
+    String? fallbackRelayHost,
+    required int port,
+    required String certFp,
+    required String secret,
+  }) async {
+    final ordered = <MapEntry<String, bool>>[];
+    final seen = <String>{};
+    for (final h in directHosts) {
+      final clean = h.trim();
+      if (clean.isNotEmpty && seen.add(clean)) {
+        ordered.add(MapEntry(clean, true));
+      }
+    }
+    final relay = (fallbackRelayHost ?? '').trim();
+    if (relay.isNotEmpty && seen.add(relay)) {
+      ordered.add(MapEntry(relay, false));
+    }
+    if (ordered.isEmpty) {
+      throw StateError('No watcher endpoint configured');
+    }
+
+    Object? lastError;
+    for (final candidate in ordered) {
+      try {
+        await connect(
+          host: candidate.key,
+          port: port,
+          certFp: certFp,
+          secret: secret,
+          direct: candidate.value,
+          timeout: Duration(milliseconds: candidate.value ? 3500 : 5000),
+        );
+        return candidate.key;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ?? const SocketException('Watcher face directory unreachable');
+  }
+
   Future<void> connect({
     required String host,
     required int port,
     required String certFp,
     required String secret,
+    bool direct = true,
+    Duration timeout = const Duration(seconds: 6),
   }) async {
     await close();
     final client = CameraStreamService.createPinnedClient(certFp);
-    _httpClient = client;
-    final uri = Uri(scheme: 'wss', host: host, port: port, path: '/faces');
-    final ws = await WebSocket.connect(uri.toString(), customClient: client)
-        .timeout(const Duration(seconds: 7));
-    _socket = ws;
-    final channel = IOWebSocketChannel(ws);
-    _channel = channel;
-    ws.add(jsonEncode(buildAuthHandshake(secret: secret)));
-    if (!_errors.isClosed) _errors.add(null);
-    _subscription = channel.stream.listen(
-      (dynamic data) {
-        if (data is! String) return;
-        try {
-          final msg = jsonDecode(data);
-          if (msg is! Map) return;
-          final type = msg['type']?.toString() ?? '';
-          if (type == 'face_directory' || type == 'face_action_ack') {
-            _handleFaceEnvelope(msg);
-          } else if (type == 'error') {
-            if (!_errors.isClosed) {
-              _errors.add(msg['error']?.toString() ?? 'Authorization failed');
+    try {
+      final uri = Uri(scheme: 'wss', host: host, port: port, path: '/faces');
+      final ws = await WebSocket.connect(uri.toString(), customClient: client)
+          .timeout(timeout);
+      _httpClient = client;
+      _socket = ws;
+      _connectedHost = host;
+      _isDirectConnection = direct;
+      final channel = IOWebSocketChannel(ws);
+      _channel = channel;
+      ws.add(jsonEncode(buildAuthHandshake(secret: secret)));
+      if (!_errors.isClosed) _errors.add(null);
+      _subscription = channel.stream.listen(
+        (dynamic data) {
+          if (data is! String) return;
+          try {
+            final msg = jsonDecode(data);
+            if (msg is! Map) return;
+            final type = msg['type']?.toString() ?? '';
+            if (type == 'face_directory' || type == 'face_action_ack') {
+              _handleFaceEnvelope(msg);
+            } else if (type == 'error') {
+              if (!_errors.isClosed) {
+                _errors.add(msg['error']?.toString() ?? 'Authorization failed');
+              }
             }
-          }
+          } catch (_) {}
+        },
+        onDone: () {
+          _socket = null;
+          _pingTimer?.cancel();
+          _failPendingActions('Face directory disconnected');
+        },
+        onError: (Object e) {
+          _socket = null;
+          _pingTimer?.cancel();
+          if (!_errors.isClosed) _errors.add('${e.runtimeType}');
+        },
+        cancelOnError: false,
+      );
+      _pingTimer = Timer.periodic(const Duration(seconds: 18), (_) {
+        try {
+          _socket?.add(jsonEncode({'cmd': 'ping'}));
         } catch (_) {}
-      },
-      onDone: () {
-        _socket = null;
-        _failPendingActions('Face directory disconnected');
-      },
-      onError: (Object e) {
-        _socket = null;
-        if (!_errors.isClosed) _errors.add('${e.runtimeType}');
-      },
-      cancelOnError: false,
-    );
+      });
+    } catch (_) {
+      client.close(force: true);
+      rethrow;
+    }
   }
 
   Future<void> close() async {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _connectedHost = null;
+    _isDirectConnection = false;
     _failPendingActions('Face directory closed');
     await _subscription?.cancel();
     _subscription = null;

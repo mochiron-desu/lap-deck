@@ -16,6 +16,7 @@ class StorageService {
   static const String _secDeviceSecret = 'lapdeck_device_secret';
   static const String _keyConnectorHost = 'lapdeck_connector_host';
   static const String _keyThingHost = 'lapdeck_thing_host';
+  static const String _keyDirectWatcherHost = 'lapdeck_direct_watcher_host';
   static const String _keyThingPort = 'lapdeck_thing_port';
   static const String _keyThingCertFp = 'lapdeck_thing_cert_fp';
   static const String _keyLiveBiometric = 'lapdeck_live_biometric';
@@ -184,6 +185,10 @@ class StorageService {
           .replaceAll(RegExp('[^0-9A-F]'), '');
       await _prefs.setString(_keyConnectorHost, connectorHost);
       await _prefs.setString(_keyThingHost, thingHost);
+      final watcherHost = map['watcher_host']?.toString().trim() ?? '';
+      if (watcherHost.isNotEmpty) {
+        await _prefs.setString(_keyDirectWatcherHost, watcherHost);
+      }
       await _prefs.setInt(_keyThingPort, thingPort);
       await _prefs.setString(_keyThingCertFp, fp);
       return map;
@@ -195,6 +200,39 @@ class StorageService {
   String get connectorHost => _prefs.getString(_keyConnectorHost) ?? '';
   String get thingHost =>
       _prefs.getString(_keyThingHost) ?? _prefs.getString(_keyConnectorHost) ?? '';
+  String get directWatcherHost => _prefs.getString(_keyDirectWatcherHost) ?? '';
+  Future<void> setDirectWatcherHost(String host) async {
+    final clean = host.trim();
+    if (clean.isEmpty) {
+      await _prefs.remove(_keyDirectWatcherHost);
+    } else {
+      await _prefs.setString(_keyDirectWatcherHost, clean);
+    }
+  }
+
+  /// Resolves ordered direct watcher phone addresses (Tailscale first, LAN second)
+  /// so LapDeck communicates directly with Pixel 7a without needing the laptop online.
+  List<String> resolveDirectWatcherCandidates(List<HostTarget> hosts) {
+    final out = <String>[];
+    void addCandidate(String? ip) {
+      final clean = (ip ?? '').trim();
+      if (clean.isNotEmpty && !out.contains(clean)) {
+        out.add(clean);
+      }
+    }
+
+    addCandidate(directWatcherHost);
+    final androidHosts = hosts.where((h) => h.os == HostOs.android).toList();
+    final sourceHosts = androidHosts.isNotEmpty
+        ? androidHosts
+        : HostTarget.defaultHosts.where((h) => h.os == HostOs.android);
+    for (final h in sourceHosts) {
+      addCandidate(h.tailscaleIp);
+      addCandidate(h.directIp);
+    }
+    return out;
+  }
+
   int get thingPort => _prefs.getInt(_keyThingPort) ?? 27193;
   String get thingCertFp => _prefs.getString(_keyThingCertFp) ?? '';
   bool get liveBiometric => _prefs.getBool(_keyLiveBiometric) ?? false;
