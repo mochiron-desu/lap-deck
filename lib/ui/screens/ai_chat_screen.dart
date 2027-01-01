@@ -2176,8 +2176,8 @@ class _AiChatScreenState extends State<AiChatScreen>
               enabled: !_isStreaming,
               minLines: 1,
               maxLines: 4,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _handleSendPrompt(),
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
               style: const TextStyle(
                 fontSize: 13,
                 color: DeckColors.primaryText,
